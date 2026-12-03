@@ -17,6 +17,9 @@ import { usePdfAction } from '../../lib/pdf/usePdfAction.js';
 import { PdfActionButtons } from '../../lib/pdf/components/PdfActionButtons.js';
 import { useAuth } from '../../auth/AuthContext.js';
 import { canManagePurchaseOrders as canManageOrderSheets } from '../../auth/permissions.js';
+import { StyleThumbnailCell } from '../../components/style/StyleThumbnailCell.js';
+import { StyleIdentityUnavailable } from '../../components/style/StyleIdentityUnavailable.js';
+import { resolveJobOrderPrimaryStyle } from '../job-orders/resolveJobOrderPrimaryStyle.js';
 import { DistributorLookupField } from '../master-data/DistributorLookupField.js';
 import type { OrderSheetPlanningState, PurchaseMode, PurchaseOrder } from './types.js';
 import { getOrderSheetPlanningState } from './types.js';
@@ -214,6 +217,30 @@ export function PurchaseOrderListPage() {
                 {po.poNumber}
               </Link>
             ),
+          },
+          {
+            key: 'style',
+            header: 'Style',
+            render: (po) => {
+              // Order Sheets share the Job Order single-Style invariant.
+              const primaryStyle = resolveJobOrderPrimaryStyle(po.lines ?? []);
+              return primaryStyle.consistent ? (
+                <div className="flex items-center gap-2">
+                  <StyleThumbnailCell
+                    styleId={primaryStyle.style.styleId}
+                    image={primaryStyle.style.primaryImage}
+                    size={32}
+                    viewerTitle={primaryStyle.style.styleNumber}
+                  />
+                  <span className="truncate">{primaryStyle.style.styleNumber}</span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <StyleIdentityUnavailable size={32} />
+                  <span className="text-xs text-muted-foreground">Unavailable</span>
+                </div>
+              );
+            },
           },
           { key: 'distributor', header: 'Distributor', render: (po) => po.distributor.name },
           { key: 'poDate', header: 'Order Sheet Date', render: (po) => formatDate(po.poDate) },
