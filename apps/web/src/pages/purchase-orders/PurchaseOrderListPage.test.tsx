@@ -61,7 +61,7 @@ function purchaseOrderSearchCalls(): Array<string | undefined> {
     .map((call) => (call[1] as { params?: { search?: string } } | undefined)?.params?.search);
 }
 
-async function renderPage() {
+async function renderPage(items: unknown[] = []) {
   vi.spyOn(apiClient, 'get').mockImplementation(async (url: string) => {
     if (url === '/distributors/options') {
       return {
@@ -72,7 +72,10 @@ async function renderPage() {
     }
     if (url === '/financial-years') return { data: { data: [] } };
     if (url === '/purchase-orders') {
-      return { data: { data: { items: [], pageInfo: { limit: 10, hasMore: false, nextCursor: null } } } };
+      return { data: { data: { items, pageInfo: { limit: 10, hasMore: false, nextCursor: null } } } };
+    }
+    if (url === '/styles/style-1/images/img-1/content') {
+      return { data: new Blob(['image bytes'], { type: 'image/jpeg' }) };
     }
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -207,5 +210,68 @@ describe('PurchaseOrderListPage Distributor filter (P1L5)', () => {
     await waitUntil(() => purchaseOrderDistributorFilters().at(-1) === undefined);
     expect(input.value).toBe('');
     expect(calls()).not.toContain('/distributors');
+  });
+});
+
+describe('PurchaseOrderListPage Style column', () => {
+  it('shows the primary thumbnail and Style Number, with distinct no-image and inconsistent-data fallbacks', async () => {
+    const line = {
+      styleId: 'style-1',
+      styleNumber: 'ST-001',
+      styleName: 'Sample Style',
+      primaryImage: {
+        id: 'img-1',
+        styleId: 'style-1',
+        fileId: 'file-1',
+        fileName: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 100,
+        isPrimary: true,
+        sortOrder: 0,
+        createdAt: '2026-09-01T00:00:00Z',
+        updatedAt: '2026-09-01T00:00:00Z',
+      },
+    };
+    const noImage = { ...line, styleId: 'style-2', styleNumber: 'ST-002', primaryImage: null };
+    const order = (n: number, lines: unknown[]) => ({
+      id: `po-${n}`,
+      poNumber: `EIOS/26-27/000${n}`,
+      distributor: { id: 'd1', code: 'D1', name: 'Acme' },
+      poDate: '2026-09-01T00:00:00Z',
+      financialYear: { id: 'fy', code: '2026-27' },
+      requiredDeliveryDate: null,
+      purchaseMode: 'OUTRIGHT',
+      status: 'DRAFT',
+      jobOrderId: null,
+      totalOrderedQuantity: 10,
+      createdAt: '2026-09-01T00:00:00Z',
+      lines,
+    });
+    await renderPage([
+      order(1, [line]),
+      order(2, [noImage]),
+      order(3, [line, noImage]),
+      order(4, []),
+    ]);
+    await waitUntil(() => container.querySelectorAll('tbody tr').length === 4);
+
+    const headers = Array.from(container.querySelectorAll('thead th')).map((th) => th.textContent);
+    expect(headers.slice(0, 3)).toEqual(['Order Sheet Number', 'Style', 'Distributor']);
+    const styleCells = Array.from(container.querySelectorAll('tbody tr')).map(
+      (row) => row.querySelectorAll('td')[1]!,
+    );
+    expect(styleCells[0]!.textContent).toContain('ST-001');
+    const preview = styleCells[0]!.querySelector('[aria-label="View style image"]');
+    expect(preview).not.toBeNull();
+    expect((preview!.parentElement as HTMLElement).style.width).toBe('32px');
+    expect((preview!.parentElement as HTMLElement).style.height).toBe('32px');
+    expect(styleCells[1]!.textContent).toContain('ST-002');
+    expect(styleCells[1]!.querySelector('svg')).not.toBeNull();
+    expect(styleCells[1]!.querySelector('[aria-label="View style image"]')).toBeNull();
+    for (const cell of styleCells.slice(2)) {
+      expect(cell.textContent).toBe('Unavailable');
+      expect(cell.querySelector('[role="img"]')).not.toBeNull();
+      expect(cell.querySelector('[aria-label="View style image"]')).toBeNull();
+    }
   });
 });
