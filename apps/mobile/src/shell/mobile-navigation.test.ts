@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { homeActions, secondaryNavigation, screenContext } from './mobile-navigation.js';
 
 describe('mobile navigation policy', () => {
+  it('discovers the configured PPM activity through supported activity-name search', () => {
+    const action = homeActions(['QA_USER']).find((entry) => entry.id === 'ppm')!;
+    const needle = new URL(action.to, 'http://localhost').searchParams.get('search')!;
+    const activities = ['SIZE SET / PRE-PRODUCTION REPORT', 'PP Sample'];
+    expect(activities.filter((name) => name.toLowerCase().includes(needle.toLowerCase()))).toEqual([
+      'SIZE SET / PRE-PRODUCTION REPORT',
+    ]);
+  });
   it('returns a read-only Merchandiser execution to supported Job Order discovery', () => {
     expect(screenContext('/quality-executions/read-only', ['MERCHANDISER']).back).toBe(
       '/job-orders',

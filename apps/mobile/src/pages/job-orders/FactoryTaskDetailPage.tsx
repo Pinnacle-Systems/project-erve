@@ -8,13 +8,15 @@ import type {
   ApiSuccessResponse,
   JobOrderDetail,
   QualityCoverageView,
-  UpdatePreparedQuantityInput,
   QaReworkTaskView,
   QualityExecutionView,
 } from '@erve/types';
 import { apiClient } from '../../lib/api-client.js';
 import { useAuth } from '../../auth/AuthContext.js';
-import { canViewQaExecution } from '@erve/shared';
+import { canViewQaExecution, canMutateJobOrderProduction, getFactoryWorkflow } from '@erve/shared';
+import { FactoryConfirmation } from './FactoryConfirmation.js';
+import { FactoryProductionPanel } from './FactoryProductionPanel.js';
+import { FactoryPreparedEditor } from './FactoryPreparedEditor.js';
 import {
   FinalBatchAllocationForm,
   NOT_RECORDED_LABEL,
@@ -22,15 +24,10 @@ import {
   isHistoricalImportJobOrder,
 } from '@erve/app-components';
 
-interface MutationVariables {
-  body: object;
-  key: string;
-}
-
 function mutationMessage(error: unknown): string {
   if (!isAxiosError<ApiErrorResponse>(error))
     return 'The request did not complete. You can safely retry it.';
-  const code = error.response?.data.error.code;
+  const code = error.response?.data?.error?.code;
   if (code === 'STALE_VERSION')
     return 'This task changed on another device. Reload it before continuing.';
   if (code === 'FORBIDDEN')
@@ -39,7 +36,9 @@ function mutationMessage(error: unknown): string {
   if (code === 'UNAUTHORIZED') return 'Your session expired or was revoked. Sign in again.';
   if (!error.response)
     return 'The result is unknown because the connection was interrupted. Retry is safe.';
-  return error.response.data.error.message;
+  return typeof error.response.data?.error?.message === 'string'
+    ? error.response.data.error.message
+    : 'The request could not be confirmed. Your input is retained.';
 }
 
 // User-facing labels only — "rework" is deliberately avoided here since
@@ -55,34 +54,17 @@ const REWORK_STATUS_LABELS: Record<QaReworkTaskView['status'], string> = {
 function finalBatchStartError(error: unknown): string {
   if (!isAxiosError<ApiErrorResponse>(error))
     return 'Unable to create the Final batch. Review its size allocation and try again.';
-  const response = error.response?.data.error;
+  const response = error.response?.data?.error;
   return response?.message ?? 'Unable to create the Final batch. Review its size allocation.';
-}
-
-function useTaskMutation(id: string, path: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ body, key }: MutationVariables) =>
-      (
-        await apiClient.post<ApiSuccessResponse<JobOrderDetail>>(path, body, {
-          headers: { 'Idempotency-Key': key },
-        })
-      ).data.data,
-    onSuccess: (updated) => {
-      queryClient.setQueryData(['factory-task', id], updated);
-      void queryClient.invalidateQueries({ queryKey: ['factory-tasks'] });
-    },
-  });
 }
 
 export function FactoryTaskDetailPage() {
   const { user } = useAuth();
   const { id = '' } = useParams();
   const { hash } = useLocation();
+  const lastFocusedSection = useRef('');
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [prepared, setPrepared] = useState<Record<string, string>>({});
-  const [acknowledgedRevision, setAcknowledgedRevision] = useState('');
   const [reworkNotes, setReworkNotes] = useState<Record<string, string>>({});
   const [qualityStartContexts, setQualityStartContexts] = useState<
     Record<string, { sizeId: string; quantity: string }>
@@ -98,11 +80,16 @@ export function FactoryTaskDetailPage() {
       (await apiClient.get<ApiSuccessResponse<JobOrderDetail>>(`/job-orders/${id}`)).data.data,
   });
   useEffect(() => {
-    if (!task.data || !hash) return;
+    if (!hash) {
+      lastFocusedSection.current = '';
+      return;
+    }
+    if (!task.data || lastFocusedSection.current === `${id}${hash}`) return;
     const target = document.getElementById(hash.slice(1));
+    if (target) lastFocusedSection.current = `${id}${hash}`;
     target?.scrollIntoView?.({ block: 'start' });
     target?.focus({ preventScroll: true });
-  }, [task.data, hash]);
+  }, [task.data, hash, id]);
   const startQuality = useMutation({
     mutationFn: async ({ activityId, body }: { activityId: string; body?: object }) =>
       (
@@ -175,10 +162,6 @@ export function FactoryTaskDetailPage() {
     });
   };
 
-  const confirm = useTaskMutation(id, `/job-orders/${id}/actions/confirm`);
-  const completeStage = useTaskMutation(id, `/job-orders/${id}/actions/complete-stage`);
-  const startStage = useTaskMutation(id, `/job-orders/${id}/actions/start-stage`);
-  const savePrepared = useTaskMutation(id, `/job-orders/${id}/actions/update-prepared-quantity`);
   const rework = useMutation({
     mutationFn: async ({
       task: item,
@@ -203,12 +186,6 @@ export function FactoryTaskDetailPage() {
     },
   });
   const job = task.data;
-  const nextStage = job?.stages.find((stage) => stage.status !== 'COMPLETED');
-  const productionQualityGateLocked = Boolean(
-    job?.qualityActivities.some(
-      (activity) => activity.executionMode === 'SEQUENTIAL_GATE' && activity.status !== 'COMPLETED',
-    ),
-  );
   const sizes = useMemo(
     () =>
       job?.lines.flatMap((line) =>
@@ -216,10 +193,6 @@ export function FactoryTaskDetailPage() {
       ) ?? [],
     [job],
   );
-  const activeMutation = [confirm, startStage, completeStage, savePrepared].find(
-    (entry) => entry.isError,
-  );
-  const canFactoryAcknowledge = Boolean(user?.roles.includes('FACTORY_USER'));
   // NEW-AUTH-003: there is no ERVE-managed Factory rework lifecycle — physical
   // rework happens offline, and QA (not Factory) acknowledges/readies it here
   // once told the correction is done. FACTORY_USER keeps read-only visibility
@@ -242,7 +215,12 @@ export function FactoryTaskDetailPage() {
         Loading task…
       </main>
     );
-  if (task.isError || !job)
+  if (
+    !job ||
+    (task.isError &&
+      isAxiosError(task.error) &&
+      [401, 403, 404].includes(task.error.response?.status ?? 0))
+  )
     return (
       <main
         className="flex h-full min-h-0 flex-col items-center justify-center gap-4 overflow-hidden bg-background p-5 text-center"
@@ -258,19 +236,22 @@ export function FactoryTaskDetailPage() {
       </main>
     );
 
-  const preparedBody: UpdatePreparedQuantityInput = {
-    expectedVersion: job.version,
-    sizes: sizes.map((size) => ({
-      jobOrderLineSizeId: size.id,
-      preparedQuantity: Number(prepared[size.id] ?? size.preparedQuantity),
-    })),
-  };
-  const acknowledgementKey = `${job.id}:${job.version}:${job.disclaimerRevision}`;
-  const acknowledgeDisclaimer = acknowledgedRevision === acknowledgementKey;
   const operationalPresentation = getJobOrderOperationalPresentation(job.operationalState);
 
   return (
     <main className="min-h-full space-y-4 bg-background px-4 py-5">
+      {task.isError && (
+        <section role="alert" className="rounded-lg border border-danger/40 bg-surface p-3 text-sm">
+          <p>Refresh failed. Your existing form and drafts are retained.</p>
+          <button
+            className="min-h-11 rounded-lg border border-border px-3"
+            onClick={() => void task.refetch()}
+            disabled={task.isFetching}
+          >
+            Retry refresh
+          </button>
+        </section>
+      )}
       <Link
         to={user?.roles.includes('FACTORY_USER') ? '/factory-tasks' : '/job-orders'}
         className="inline-flex min-h-11 items-center text-[var(--erp-text-link)]"
@@ -291,7 +272,7 @@ export function FactoryTaskDetailPage() {
           )}
         </div>
         <p className="text-sm text-muted-foreground">{job.factory.name}</p>
-        <h1 className="text-2xl font-semibold">{job.jobOrderNumber}</h1>
+        <h1 className="break-words text-xl font-semibold">{job.jobOrderNumber}</h1>
         <div className="mt-3 border-l-2 border-primary pl-3">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             {operationalPresentation.heading}
@@ -324,6 +305,85 @@ export function FactoryTaskDetailPage() {
           Lifecycle: {job.operationalState.lifecycleContext.label} · Version {job.version}
         </p>
       </section>
+
+      <nav aria-label="Job Order sections" className="grid grid-cols-3 gap-2 text-center text-xs">
+        <Link
+          className="flex min-h-11 items-center justify-center rounded-lg border border-border bg-surface px-2"
+          to="#production"
+        >
+          Production
+        </Link>
+        <Link
+          className="flex min-h-11 items-center justify-center rounded-lg border border-border bg-surface px-2"
+          to="#prepared"
+        >
+          Prepared quantities
+        </Link>
+        <Link
+          className="flex min-h-11 items-center justify-center rounded-lg border border-border bg-surface px-2"
+          to="#quality"
+        >
+          Quality status
+        </Link>
+      </nav>
+      {user &&
+        canMutateJobOrderProduction(user) &&
+        getFactoryWorkflow(job).nextAction &&
+        (getFactoryWorkflow(job).nextAction!.section !== 'confirmation' ||
+          user.roles.includes('FACTORY_USER')) && (
+          <Link
+            className="flex min-h-12 items-center justify-between rounded-lg bg-primary/10 px-3 text-sm font-medium text-primary"
+            to={`#${getFactoryWorkflow(job).nextAction!.section}`}
+          >
+            {getFactoryWorkflow(job).nextAction!.label}
+            <span aria-hidden="true">→</span>
+          </Link>
+        )}
+      <details className="rounded-xl border border-border bg-surface p-4">
+        <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">
+          Commercial terms and Job Order details
+        </summary>
+        <div className="space-y-3 text-sm">
+          <p>
+            Unit price: ₹{job.unitPrice.toLocaleString('en-IN')} · Ordered{' '}
+            {job.orderedQuantityTotal}
+          </p>
+          <p>
+            Process: {job.processFlowVersion.processFlow.name} v
+            {job.processFlowVersion.versionNumber}
+          </p>
+          <p>
+            Required delivery:{' '}
+            {job.requiredDeliveryDate
+              ? new Date(job.requiredDeliveryDate).toLocaleDateString('en-IN')
+              : 'Not specified'}
+          </p>
+          <p className="whitespace-pre-wrap break-words">
+            {job.disclaimerText || 'No disclaimer recorded.'}
+          </p>
+          <p>
+            Disclaimer revision {job.disclaimerRevision} · Job Order version {job.version}
+          </p>
+          {job.lines.map((line) => (
+            <p key={line.id}>
+              {line.styleNumber} ·{' '}
+              {line.sizes.map((size) => `${size.sizeLabel}: ${size.orderedQuantity}`).join(' · ')}
+            </p>
+          ))}
+          {job.acknowledgements.map((ack) => (
+            <details key={ack.id}>
+              <summary className="min-h-11 cursor-pointer py-3">
+                Acknowledgement revision {ack.disclaimerRevision}
+              </summary>
+              <p>
+                {ack.acknowledgedBy.name} · {new Date(ack.acknowledgedAt).toLocaleString('en-IN')}
+              </p>
+              <p className="whitespace-pre-wrap">{ack.disclaimerTextSnapshot}</p>
+              {ack.invalidatedAt && <p>Invalidated: {ack.invalidationReason}</p>}
+            </details>
+          ))}
+        </div>
+      </details>
 
       {job.reworkTasks.length > 0 && (
         <section className="rounded-xl border border-border bg-surface p-4">
@@ -407,142 +467,12 @@ export function FactoryTaskDetailPage() {
         </section>
       )}
 
-      {activeMutation?.isError && (
-        <section className="rounded-lg border border-danger/40 bg-surface p-4" role="alert">
-          <p>{mutationMessage(activeMutation.error)}</p>
-          <div className="mt-3 flex gap-2">
-            {activeMutation.variables && (
-              <button
-                className="min-h-11 rounded-md bg-primary px-5 text-primary-foreground"
-                onClick={() => activeMutation.mutate(activeMutation.variables!)}
-              >
-                Retry safely
-              </button>
-            )}
-            <button
-              className="min-h-11 rounded-md border border-border px-5"
-              onClick={() => void task.refetch()}
-            >
-              Reload
-            </button>
-          </div>
-        </section>
-      )}
-
-      {job.status === 'SENT_TO_FACTORY' && (
-        <section className="rounded-xl border border-border bg-surface p-4">
-          <h2 className="font-semibold">Factory commercial terms / disclaimer</h2>
-          {job.disclaimerText ? (
-            <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted/30 p-3 text-sm font-sans">
-              {job.disclaimerText}
-            </pre>
-          ) : (
-            <p className="mt-2 text-sm text-danger">
-              No disclaimer is available. Contact the merchandiser.
-            </p>
-          )}
-          <p className="mt-3 text-sm text-muted-foreground">
-            Review the style, size quantities, total quantity, unit price, and process flow before
-            confirming.
-          </p>
-          {canFactoryAcknowledge && (
-            <label className="mt-4 flex min-h-12 items-center gap-3 text-sm font-medium">
-              <input
-                className="size-5"
-                type="checkbox"
-                checked={acknowledgeDisclaimer}
-                onChange={(event) =>
-                  setAcknowledgedRevision(event.target.checked ? acknowledgementKey : '')
-                }
-              />
-              I have read and acknowledge the Job Order commercial terms and disclaimer.
-            </label>
-          )}
-          {canFactoryAcknowledge && (
-            <button
-              className="min-h-12 w-full rounded-lg bg-primary px-5 font-medium text-primary-foreground"
-              disabled={
-                confirm.isPending ||
-                !canFactoryAcknowledge ||
-                !acknowledgeDisclaimer ||
-                !job.disclaimerText
-              }
-              onClick={() =>
-                confirm.mutate({
-                  body: {
-                    expectedVersion: job.version,
-                    expectedDisclaimerRevision: job.disclaimerRevision,
-                    acknowledgeDisclaimer: true,
-                  },
-                  key: `${id}:confirm:${job.version}`,
-                })
-              }
-            >
-              {confirm.isPending ? 'Confirming…' : 'Confirm job order'}
-            </button>
-          )}
-        </section>
-      )}
-
-      <section
-        id="production"
-        tabIndex={-1}
-        className="rounded-xl border border-border bg-surface p-4"
-      >
-        <h2 className="font-semibold">Production stages</h2>
-        <ol className="mt-3 space-y-3">
-          {job.stages.map((stage) => (
-            <li
-              key={stage.id}
-              className="flex min-h-11 items-center justify-between gap-3 border-b border-border pb-3 last:border-0"
-            >
-              <span>
-                {stage.stageSequence}. {stage.stageNameSnapshot}
-              </span>
-              <span className="text-xs">{stage.status.replaceAll('_', ' ')}</span>
-            </li>
-          ))}
-        </ol>
-        {productionQualityGateLocked && job.factoryConfirmationStatus === 'CONFIRMED' && (
-          <p>Production locked pending pre-production QA</p>
-        )}
-        {nextStage &&
-          !productionQualityGateLocked &&
-          ['CONFIRMED_BY_FACTORY', 'IN_PRODUCTION'].includes(job.status) && (
-            <div className="mt-3 space-y-2">
-              {nextStage.status === 'NOT_STARTED' && (
-                <button
-                  className="min-h-12 w-full rounded-lg border border-border px-5"
-                  disabled={startStage.isPending}
-                  onClick={() =>
-                    startStage.mutate({
-                      body: { expectedVersion: job.version, stageStatusId: nextStage.id },
-                      key: `${id}:start-stage:${nextStage.id}:${job.version}`,
-                    })
-                  }
-                >
-                  Start {nextStage.stageNameSnapshot}
-                </button>
-              )}
-              {nextStage.status === 'IN_PROGRESS' && (
-                <button
-                  className="mt-3 min-h-12 w-full rounded-lg bg-primary px-5 text-primary-foreground"
-                  disabled={completeStage.isPending}
-                  onClick={() =>
-                    completeStage.mutate({
-                      body: { expectedVersion: job.version, stageStatusId: nextStage.id },
-                      key: `${id}:stage:${nextStage.id}:${job.version}`,
-                    })
-                  }
-                >
-                  {completeStage.isPending
-                    ? 'Completing…'
-                    : `Complete ${nextStage.stageNameSnapshot}`}
-                </button>
-              )}
-            </div>
-          )}
-      </section>
+      <FactoryConfirmation
+        key={`${job.id}-confirmation`}
+        job={job}
+        canConfirm={Boolean(user?.roles.includes('FACTORY_USER'))}
+      />
+      <FactoryProductionPanel key={`${job.id}-production`} job={job} roles={user?.roles ?? []} />
 
       {job.qualityActivities.length > 0 && (
         <section
@@ -851,66 +781,11 @@ export function FactoryTaskDetailPage() {
         </section>
       )}
 
-      <section
-        id="prepared"
-        tabIndex={-1}
-        className="rounded-xl border border-border bg-surface p-4"
-      >
-        <h2 className="font-semibold">Final quantities ready for QA</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Enter the cumulative quantity currently ready for Final QA. You can increase it as more
-          goods become ready at the configured production activity.
-        </p>
-        <div className="mt-3 space-y-3">
-          {sizes.map((size) => (
-            <label
-              key={size.id}
-              className="flex min-h-14 items-center justify-between gap-4 rounded-lg border border-border p-3"
-            >
-              <span>
-                <span className="block font-medium">{size.style}</span>
-                <span className="text-sm text-muted-foreground">
-                  Garment size {size.sizeLabel} · job quantity {size.orderedQuantity}
-                </span>
-              </span>
-              <input
-                className="min-h-12 w-24 rounded-md border border-border bg-background px-3 text-right text-lg"
-                aria-label={`Final quantity ready for QA, ${size.style}, garment size ${size.sizeLabel}`}
-                type="number"
-                min={0}
-                max={size.orderedQuantity}
-                disabled={
-                  !(job.preparedQuantityEntry?.available ?? job.status === 'PRODUCTION_COMPLETE')
-                }
-                value={prepared[size.id] ?? String(size.preparedQuantity)}
-                onFocus={(event) => event.currentTarget.select()}
-                onChange={(event) =>
-                  setPrepared((current) => ({
-                    ...current,
-                    [size.id]: event.target.value,
-                  }))
-                }
-              />
-            </label>
-          ))}
-        </div>
-        {(job.preparedQuantityEntry?.available ?? job.status === 'PRODUCTION_COMPLETE') && (
-          <button
-            className="mt-4 min-h-12 w-full rounded-lg bg-primary px-5 text-primary-foreground"
-            disabled={savePrepared.isPending}
-            onClick={() =>
-              savePrepared.mutate({ body: preparedBody, key: `${id}:prepared:${job.version}` })
-            }
-          >
-            {savePrepared.isPending ? 'Saving…' : 'Submit final quantities to QA'}
-          </button>
-        )}
-        {job.status === 'READY_FOR_QA' && (
-          <p className="mt-3 rounded-md bg-primary/10 p-3 text-sm">
-            Production is complete and ready for QA.
-          </p>
-        )}
-      </section>
+      <FactoryPreparedEditor
+        key={`${job.id}-prepared`}
+        job={job}
+        canEdit={Boolean(user && canMutateJobOrderProduction(user))}
+      />
     </main>
   );
 }

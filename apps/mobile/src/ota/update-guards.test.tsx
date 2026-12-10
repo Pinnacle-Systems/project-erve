@@ -75,6 +75,28 @@ describe('DirtyFieldTracker', () => {
     element.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  it('uses the saved baseline of a managed Factory form without clearing unrelated edits', () => {
+    document.body.innerHTML =
+      '<section data-transaction-dirty="false"><input id="quantity" /></section><textarea id="notes"></textarea>';
+    const section = document.querySelector('section')!;
+    typeInto(document.getElementById('quantity')!);
+    expect(tracker.blockingReason()).toBeNull();
+    section.setAttribute('data-transaction-dirty', 'true');
+    expect(tracker.blockingReason()).toMatch(/unsaved/);
+    typeInto(document.getElementById('notes')!);
+    section.setAttribute('data-transaction-dirty', 'false');
+    expect(tracker.blockingReason()).toMatch(/unsaved/);
+    document.getElementById('notes')!.remove();
+    expect(tracker.blockingReason()).toBeNull();
+  });
+
+  it('protects programmatic plus/minus and bulk edits in managed forms', () => {
+    document.body.innerHTML = '<section data-transaction-dirty="true"><input /></section>';
+    expect(tracker.blockingReason()).toMatch(/unsaved/);
+    document.querySelector('section')!.setAttribute('data-transaction-dirty', 'false');
+    expect(tracker.blockingReason()).toBeNull();
+  });
+
   it('is clean until the user edits a field', () => {
     document.body.innerHTML = '<input id="a" /><textarea id="b"></textarea>';
     expect(tracker.blockingReason()).toBeNull();

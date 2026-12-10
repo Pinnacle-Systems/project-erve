@@ -54,7 +54,7 @@ describe('compact authorized home', () => {
     const { links } = await render(['QA_USER']);
     expect(links.map((l) => l.href)).toEqual([
       '/qa?search=PP%20Sample',
-      '/qa?search=PPM',
+      '/qa?search=SIZE%20SET%20%2F%20PRE-PRODUCTION%20REPORT',
       '/qa?search=Inline',
       '/qa?search=Final',
       '/factory-rework',

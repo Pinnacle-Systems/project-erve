@@ -1478,6 +1478,8 @@ export interface JobOrderSummary extends VersionedResource {
   createdAt: string;
 }
 export interface JobOrderDetail extends JobOrderSummary {
+  /** Actor/mapped-Factory capability projection; runtime prerequisites remain separate. */
+  factoryActionEligibility?: { confirm: boolean; production: boolean };
   preparedQuantityEntry?: {
     available: boolean;
     processFlowActivityId: string | null;
@@ -1564,6 +1566,10 @@ export interface AssignedFactoryTaskSummary extends VersionedResource {
   requiredDeliveryDate: string | null;
   isDelayed: boolean;
   actionRequired: boolean;
+  /** Additive authorized Style projection; older servers may omit it. */
+  primaryStyle?: JobOrderSummary['primaryStyle'];
+  /** Runtime-derived Factory action; null means view current status. */
+  nextAction?: { label: string; section: 'confirmation' | 'production' | 'prepared' } | null;
 }
 
 // The Job Order's own production plan (Phase 2.1) — one entry per Style

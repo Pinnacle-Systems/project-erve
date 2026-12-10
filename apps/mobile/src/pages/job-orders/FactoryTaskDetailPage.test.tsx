@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { AxiosError } from 'axios';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { JobOrderDetail, JobOrderStage } from '@erve/types';
 
@@ -127,6 +128,8 @@ async function renderTask(value: JobOrderDetail) {
 }
 
 beforeEach(() => {
+  vi.mocked(apiClient.post).mockReset();
+  vi.mocked(apiClient.get).mockReset();
   authState.roles = ['FACTORY_USER'];
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement('div');
@@ -194,6 +197,74 @@ afterEach(() => {
 });
 
 describe('FactoryTaskDetailPage production stages', () => {
+  it('retains quantity and unrelated stage drafts when an authoritative refresh fails', async () => {
+    const value = job({
+      preparedQuantityEntry: {
+        available: true,
+        processFlowActivityId: 'final',
+        associatedProductionActivity: null,
+      },
+      lines: [
+        {
+          id: 'line',
+          styleId: 'style',
+          styleNumber: 'ST-1',
+          styleName: 'Shirt',
+          primaryImage: null,
+          orderedQuantityTotal: 20,
+          preparedQuantityTotal: 5,
+          status: 'IN_PRODUCTION',
+          sizes: [
+            {
+              id: 'size-M',
+              sizeId: 'master-M',
+              sizeCode: 'M',
+              sizeLabel: 'M',
+              orderedQuantity: 20,
+              preparedQuantity: 5,
+              varianceQuantity: -15,
+            },
+          ],
+        },
+      ],
+    });
+    const error = new AxiosError('stale');
+    error.response = {
+      status: 409,
+      data: { error: { code: 'STALE_VERSION', message: 'Changed' } },
+    } as AxiosError['response'];
+    vi.mocked(apiClient.post).mockRejectedValue(error);
+    await renderTask(value);
+    const click = (text: string) =>
+      [...container.querySelectorAll('button')]
+        .find((button) => button.textContent === text)!
+        .click();
+    await act(async () => click('Complete Printing'));
+    await act(async () => {
+      const field = container.querySelector('textarea')!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        field,
+        'Retain unrelated stage remarks',
+      );
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      changeInput(container.querySelector('input[aria-label="Prepared M"]')!, '11');
+    });
+    await act(async () => click('Review quantities'));
+    await act(async () => click('Save prepared quantities'));
+    await vi.waitFor(() => expect(container.textContent).toContain('Refresh saved values'));
+    vi.mocked(apiClient.get).mockRejectedValue(new Error('offline'));
+    await act(async () => click('Refresh saved values'));
+    await vi.waitFor(() => expect(container.textContent).toContain('Refresh failed'));
+    expect(
+      (container.querySelector('input[aria-label="Prepared M"]') as HTMLInputElement).value,
+    ).toBe('11');
+    expect(container.querySelector('textarea')!.value).toBe('Retain unrelated stage remarks');
+  });
+  it('does not show an Admin a Factory-only confirmation next action', async () => {
+    authState.roles = ['ADMIN'];
+    await renderTask(job({ status: 'SENT_TO_FACTORY', factoryConfirmationStatus: 'PENDING' }));
+    expect(container.querySelector('a[href$="#confirmation"]')).toBeNull();
+  });
   it('renders legible QA coverage separators without encoding artifacts', async () => {
     await renderTask(job({ qualityActivities: [finalQualityActivity()] }));
 
@@ -234,12 +305,12 @@ describe('FactoryTaskDetailPage production stages', () => {
     );
   });
 
-  it('preserves the original mobile list and omits quantitative progress text', async () => {
+  it('shows compact runtime stages and omits invented quantitative progress', async () => {
     await renderTask(job());
 
     expect(container.textContent).toContain('Production stages');
-    expect(container.textContent).toContain('1. CuttingCOMPLETED');
-    expect(container.textContent).toContain('2. PrintingIN PROGRESS');
+    expect(container.textContent).toContain('1. CuttingCompleted');
+    expect(container.textContent).toContain('2. PrintingIn progress');
     expect(container.querySelector('ol')?.className).toContain('space-y-3');
     expect(container.textContent).not.toContain('30 / 60 completed');
     expect(container.textContent).not.toContain('50%');
@@ -251,7 +322,7 @@ describe('FactoryTaskDetailPage production stages', () => {
     expect(container.textContent).toContain('Complete Printing');
   });
 
-  it('shows a historical import\'s prepared quantity as not recorded, and a live 0 as 0', async () => {
+  it("shows a historical import's prepared quantity as not recorded, and a live 0 as 0", async () => {
     authState.roles = ['ADMIN'];
     await renderTask(
       job({
@@ -259,7 +330,11 @@ describe('FactoryTaskDetailPage production stages', () => {
         stages: [],
         orderedQuantityTotal: 1008,
         preparedQuantityTotal: 0,
-        historicalImport: { legacyReferenceNumber: 'EI25018', historicalBusinessDate: '2025-08-15', importedAt: '2026-09-24T00:00:00Z' },
+        historicalImport: {
+          legacyReferenceNumber: 'EI25018',
+          historicalBusinessDate: '2025-08-15',
+          importedAt: '2026-09-24T00:00:00Z',
+        },
       }),
     );
     expect(container.textContent).toContain('Prepared: Not recorded (historical) · Ordered 1008');
@@ -267,7 +342,9 @@ describe('FactoryTaskDetailPage production stages', () => {
 
     act(() => root.unmount());
     root = createRoot(container);
-    await renderTask(job({ orderedQuantityTotal: 1008, preparedQuantityTotal: 0, historicalImport: null }));
+    await renderTask(
+      job({ orderedQuantityTotal: 1008, preparedQuantityTotal: 0, historicalImport: null }),
+    );
     expect(container.textContent).toContain('Prepared 0 of 1008');
   });
 
@@ -508,8 +585,9 @@ describe('FactoryTaskDetailPage ISS-050 non-batched attempt history discoverabil
     await renderTask(job({ qualityActivities: [inlineActivity()] }));
     expect(container.textContent).toContain('Attempt 1');
     expect(container.textContent).toContain('Attempt 2');
-    const attemptButton = Array.from(container.querySelectorAll('button')).find((button) =>
-      button.textContent?.startsWith('Attempt 1') || button.textContent?.startsWith('Attempt 2'),
+    const attemptButton = Array.from(container.querySelectorAll('button')).find(
+      (button) =>
+        button.textContent?.startsWith('Attempt 1') || button.textContent?.startsWith('Attempt 2'),
     );
     expect(attemptButton).toBeUndefined();
   });
@@ -522,7 +600,12 @@ describe('FactoryTaskDetailPage ISS-050 non-batched attempt history discoverabil
           {
             ...inlineActivity(),
             name: 'PP Sample',
-            qualityForm: { id: 'pp-form', code: 'PP_SAMPLE', name: 'PP Sample Report', executionScope: 'SIZE' as const },
+            qualityForm: {
+              id: 'pp-form',
+              code: 'PP_SAMPLE',
+              name: 'PP Sample Report',
+              executionScope: 'SIZE' as const,
+            },
           },
         ],
       }),
@@ -556,7 +639,11 @@ describe('FactoryTaskDetailPage ISS-048 cancelled-only history entry point', () 
     await renderTask(
       job({
         qualityActivities: [
-          { ...finalQualityActivity(), execution: null, historyEntryExecutionId: 'cancelled-exec-1' },
+          {
+            ...finalQualityActivity(),
+            execution: null,
+            historyEntryExecutionId: 'cancelled-exec-1',
+          },
         ],
       }),
     );
@@ -571,7 +658,11 @@ describe('FactoryTaskDetailPage ISS-048 cancelled-only history entry point', () 
     await renderTask(
       job({
         qualityActivities: [
-          { ...finalQualityActivity(), execution: null, historyEntryExecutionId: 'cancelled-exec-1' },
+          {
+            ...finalQualityActivity(),
+            execution: null,
+            historyEntryExecutionId: 'cancelled-exec-1',
+          },
         ],
       }),
     );
@@ -609,7 +700,8 @@ describe('FactoryTaskDetailPage ISS-048 cancelled-only history entry point', () 
     );
     expect(historyButton).toBeUndefined();
     const viewButton = Array.from(container.querySelectorAll('button')).find(
-      (item) => item.textContent === 'View Inspection' || item.textContent === 'Continue Inspection',
+      (item) =>
+        item.textContent === 'View Inspection' || item.textContent === 'Continue Inspection',
     );
     expect(viewButton).not.toBeUndefined();
   });
@@ -623,7 +715,9 @@ describe('FactoryTaskDetailPage ISS-048 cancelled-only history entry point', () 
         ],
       }),
     );
-    const buttonLabels = Array.from(container.querySelectorAll('button')).map((item) => item.textContent);
+    const buttonLabels = Array.from(container.querySelectorAll('button')).map(
+      (item) => item.textContent,
+    );
     expect(buttonLabels).not.toContain('View cancelled batch history');
     expect(buttonLabels).not.toContain('View Inspection');
     expect(buttonLabels).not.toContain('Continue Inspection');

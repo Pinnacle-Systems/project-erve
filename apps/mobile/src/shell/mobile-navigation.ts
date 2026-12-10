@@ -73,7 +73,7 @@ export function homeActions(roles: readonly Role[]): MobileAction[] {
     if (roles.includes('QA_USER')) {
       const activities = [
         ['sample', 'PP Sample', 'PP Sample'],
-        ['ppm', 'PPM', 'PPM'],
+        ['ppm', 'PPM', 'SIZE SET / PRE-PRODUCTION REPORT'],
         ['inline', 'Inline QA', 'Inline'],
         ['final', 'Final QA', 'Final'],
       ] as const;

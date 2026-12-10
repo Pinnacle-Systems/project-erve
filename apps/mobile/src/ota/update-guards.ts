@@ -131,6 +131,8 @@ export class DirtyFieldTracker {
     const onInput = (event: Event) => {
       const target = event.target;
       if (!(target instanceof Element) || !target.matches(FORM_FIELD_SELECTOR)) return;
+      // Migrated Factory forms own their saved baseline, including button-driven edits.
+      if (target.closest('[data-transaction-dirty]')) return;
       if (target instanceof HTMLInputElement && NON_TEXT_INPUT_TYPES.has(target.type)) return;
       this.edited.add(target);
     };
@@ -151,6 +153,8 @@ export class DirtyFieldTracker {
   }
 
   blockingReason(): string | null {
+    if (this.doc.querySelector('[data-transaction-dirty="true"]'))
+      return 'A form has unsaved changes';
     for (const element of this.edited) {
       if (!element.isConnected) this.edited.delete(element);
     }

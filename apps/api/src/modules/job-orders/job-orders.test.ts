@@ -236,6 +236,68 @@ async function createJobOrder(
 }
 
 describe('job orders API', () => {
+  it('keeps legacy assigned flags and derives action availability for the actual actor and Factory', async () => {
+    const graph = await createSeedGraph();
+    const owner = await createTestUserAndToken({ email: 'eligibility-owner@test.local', password: 'pass', roles: ['FACTORY_USER'] });
+    await prisma.userFactory.create({ data: { id: createId(), userId: owner.userId, factoryId: graph.factory.id } });
+    const created = await createJobOrder(graph.admin.token, graph);
+    const id = created.body.data.id;
+    await request(app).post(`/job-orders/${id}/actions/send-to-factory`).set('Authorization', `Bearer ${graph.admin.token}`).set('Idempotency-Key', 'eligibility-sent').send({ expectedVersion: created.body.data.version }).expect(200);
+    const read = (token: string) => request(app).get(`/job-orders/${id}`).set('Authorization', `Bearer ${token}`);
+    expect((await read(owner.token)).body.data.factoryActionEligibility).toEqual({ confirm: true, production: true });
+    expect((await read(graph.admin.token)).body.data.factoryActionEligibility).toEqual({ confirm: false, production: true });
+    const list = () => request(app).get('/job-orders/assigned-tasks').set('Authorization', `Bearer ${owner.token}`);
+    expect((await list()).body.data.items[0].nextAction).toMatchObject({ section: 'confirmation' });
+    await prisma.factory.update({ where: { id: graph.factory.id }, data: { status: 'INACTIVE' } });
+    expect((await read(owner.token)).body.data.factoryActionEligibility).toEqual({ confirm: false, production: false });
+    expect((await read(graph.admin.token)).body.data.factoryActionEligibility).toEqual({ confirm: false, production: true });
+    expect((await list()).body.data.items[0]).toMatchObject({ nextAction: null, actionRequired: true });
+    await prisma.jobOrder.update({ where: { id }, data: { status: 'CONFIRMED_BY_FACTORY' } });
+    expect((await list()).body.data.items[0].actionRequired).toBe(true);
+  });
+  it('paginates assigned active/history work with server search and authorized Style summaries', async () => {
+    const graph = await createSeedGraph();
+    const owner = await createTestUserAndToken({ email: 'assigned-owner@test.local', password: 'pass', roles: ['FACTORY_USER'] });
+    const foreign = await createTestUserAndToken({ email: 'assigned-foreign@test.local', password: 'pass', roles: ['FACTORY_USER'] });
+    await prisma.userFactory.createMany({ data: [
+      { id: createId(), userId: owner.userId, factoryId: graph.factory.id },
+      { id: createId(), userId: foreign.userId, factoryId: graph.otherFactory.id },
+    ] });
+    const created = await createJobOrder(graph.admin.token, graph);
+    expect(created.status).toBe(201);
+    const template = await prisma.jobOrder.findUniqueOrThrow({ where: { id: created.body.data.id } });
+    for (let index = 1; index <= 58; index++) {
+      await prisma.jobOrder.create({ data: {
+        ...template, id: createId(), jobOrderNumber: `FACTORY-FIXTURE-${String(index).padStart(3, '0')}`,
+        jobOrderSerial: 1000 + index,
+        status: index <= 53 ? 'IN_PRODUCTION' : index <= 56 ? 'CLOSED' : 'CANCELLED',
+        lines: { create: { id: createId(), styleId: graph.style.id, orderedQuantityTotal: 10 } },
+      } });
+    }
+    const read = (query: string, token = owner.token) => request(app).get(`/job-orders/assigned-tasks?${query}`).set('Authorization', `Bearer ${token}`);
+    const first = await read('scope=ACTIVE&limit=50');
+    expect(first.status).toBe(200);
+    expect(first.body.data.items).toHaveLength(50);
+    expect(first.body.data.pageInfo.hasMore).toBe(true);
+    const second = await read(`scope=ACTIVE&limit=50&cursor=${first.body.data.pageInfo.nextCursor}`);
+    expect(second.body.data.items).toHaveLength(3);
+    expect(second.body.data.pageInfo.hasMore).toBe(false);
+    expect(new Set([...first.body.data.items, ...second.body.data.items].map((item: { id: string }) => item.id)).size).toBe(53);
+    expect(first.body.data.items[0].primaryStyle).toMatchObject({ consistent: true, style: { id: graph.style.id, styleNumber: 'ST-JO', primaryImage: null } });
+    const history = await read('scope=HISTORY');
+    expect(history.body.data.items).toHaveLength(5);
+    expect((await read('scope=HISTORY&status=CANCELLED')).body.data.items).toHaveLength(2);
+    expect((await read('scope=ACTIVE&status=CLOSED')).body.data.items).toHaveLength(0);
+    const search = await read('scope=ACTIVE&search=FACTORY-FIXTURE-001');
+    expect(search.body.data.items.map((x: { jobOrderNumber: string }) => x.jobOrderNumber)).toEqual(['FACTORY-FIXTURE-001']);
+    expect((await read('scope=ACTIVE', foreign.token)).body.data.items).toEqual([]);
+    expect((await read('scope=ACTIVE', graph.admin.token)).status).toBe(403);
+    expect((await read('scope=INVALID')).status).toBe(400);
+    const legacy = await read('limit=50');
+    expect(legacy.body.data.pageInfo.hasMore).toBe(true);
+    const serialized = JSON.stringify(first.body.data);
+    for (const field of ['sourceOrderSheets', 'combinedForecast', 'distributor', 'poNumber', 'unitPrice', 'disclaimerText']) expect(serialized).not.toContain(`"${field}"`);
+  });
   it('keeps Send-to-Factory validation failures distinct and leaves the draft unchanged', async () => {
     const graph = await createSeedGraph();
     const created = await createJobOrder(graph.admin.token, graph, 1);

@@ -4,6 +4,7 @@ import {
   canUndoJobOrderProductionStage,
   createId,
   hasRole,
+  getFactoryWorkflow,
 } from '@erve/shared';
 import { createHash } from 'node:crypto';
 import {
@@ -66,7 +67,7 @@ const jobOrderInclude = {
       },
     },
   },
-  factory: { select: { id: true, code: true, name: true } },
+  factory: { select: { id: true, code: true, name: true, status: true } },
   processFlowVersion: {
     include: {
       processFlow: { select: { id: true, code: true, name: true } },
@@ -246,6 +247,12 @@ function canFactoryManage(user: CurrentUser, factoryId: string): boolean {
     user.factoryIds.length === 1 &&
     user.factoryIds[0] === factoryId
   );
+}
+
+function factoryActionEligibility(user: CurrentUser, job: { factoryId: string; factory: { status: string }; recordOrigin: string }) {
+  const live = job.recordOrigin === 'LIVE_WORKFLOW';
+  const activeMappedFactory = canFactoryManage(user, job.factoryId) && job.factory.status === 'ACTIVE';
+  return { confirm: live && activeMappedFactory, production: live && (canManageJobOrders(user) || activeMappedFactory) };
 }
 
 function assertJobOrderViewAccess(
@@ -641,7 +648,7 @@ function toQualityActivityViews(jobOrder: JobOrderRecord) {
 
 function toJobOrderView(
   jobOrder: JobOrderRecord,
-  options: { includeSourceOrderSheets: boolean },
+  options: { includeSourceOrderSheets: boolean; actor?: CurrentUser },
 ): JobOrderDetail {
   const plannedQuantity = totalOrdered(jobOrder);
   const stages = jobOrder.stageStatuses
@@ -709,7 +716,8 @@ function toJobOrderView(
     jobOrderNumber: jobOrder.jobOrderNumber,
     primaryStyle: resolvePrimaryStyleAcrossLines(jobOrder.lines),
     financialYear: jobOrder.financialYear,
-    factory: jobOrder.factory,
+    factory: { id: jobOrder.factory.id, code: jobOrder.factory.code, name: jobOrder.factory.name },
+    factoryActionEligibility: options.actor ? factoryActionEligibility(options.actor, jobOrder) : undefined,
     historicalImport:
       jobOrder.recordOrigin === 'HISTORICAL_IMPORT'
         ? {
@@ -1015,7 +1023,7 @@ export async function listFactoryOptionsForJobOrders(filters: { status?: Factory
 
 export async function getAssignedFactoryTasks(
   user: CurrentUser,
-  filters: { search?: string; status?: JobOrderStatus; cursor?: string; limit: number },
+  filters: { search?: string; status?: JobOrderStatus; scope?: 'ACTIVE' | 'HISTORY'; cursor?: string; limit: number },
 ): Promise<PaginatedResponse<AssignedFactoryTaskSummary>> {
   const factoryId = getSoleFactoryId(user);
   const operationalStatuses: JobOrderStatus[] = [
@@ -1030,11 +1038,15 @@ export async function getAssignedFactoryTasks(
     'CLOSED',
     'CANCELLED',
   ];
+  const scopedStatuses = operationalStatuses.filter((status) =>
+    filters.scope === 'ACTIVE' ? !['CLOSED', 'CANCELLED'].includes(status)
+      : filters.scope === 'HISTORY' ? ['CLOSED', 'CANCELLED'].includes(status) : true,
+  );
   const visibleStatuses = filters.status
-    ? operationalStatuses.includes(filters.status)
+    ? scopedStatuses.includes(filters.status)
       ? [filters.status]
       : []
-    : operationalStatuses;
+    : scopedStatuses;
   const records = await prisma.jobOrder.findMany({
     where: {
       factoryId,
@@ -1066,14 +1078,17 @@ export async function getAssignedFactoryTasks(
       // Factory never receives Order Sheet/Distributor planning provenance
       // (§22) — includeSourceOrderSheets: false here regardless of the
       // caller's own role, since this whole endpoint is Factory-only.
-      const view = toJobOrderView(record, { includeSourceOrderSheets: false });
+      const view = toJobOrderView(record, { includeSourceOrderSheets: false, actor: user });
       const currentStage = view.stages.find((stage) => stage.status !== 'COMPLETED');
+      const { nextAction } = getFactoryWorkflow(view);
       return {
         id: record.id,
         jobOrderNumber: record.jobOrderNumber,
-        factory: record.factory,
+        factory: view.factory,
         status: record.status,
         operationalState: view.operationalState,
+        primaryStyle: view.primaryStyle,
+        nextAction,
         currentStage: currentStage
           ? {
               id: currentStage.id,
@@ -1090,12 +1105,8 @@ export async function getAssignedFactoryTasks(
         isDelayed: view.isDelayed,
         version: record.version,
         updatedAt: record.updatedAt.toISOString(),
-        actionRequired: [
-          'SENT_TO_FACTORY',
-          'CONFIRMED_BY_FACTORY',
-          'IN_PRODUCTION',
-          'PRODUCTION_COMPLETE',
-        ].includes(record.status),
+        // Existing callers retain this legacy status flag. New callers use nextAction.
+        actionRequired: ['SENT_TO_FACTORY', 'CONFIRMED_BY_FACTORY', 'IN_PRODUCTION', 'PRODUCTION_COMPLETE'].includes(record.status),
       };
     }),
     pageInfo: { limit: filters.limit, hasMore, nextCursor: hasMore ? page.at(-1)!.id : null },
@@ -1106,7 +1117,7 @@ export async function getJobOrderDetail(user: CurrentUser, id: string) {
   const jobOrder = await prisma.jobOrder.findUnique({ where: { id }, include: jobOrderInclude });
   if (!jobOrder) throw HttpError.notFound('Job order not found');
   assertJobOrderViewAccess(user, jobOrder);
-  return toJobOrderView(jobOrder, { includeSourceOrderSheets: canViewOrderSheetProvenance(user) });
+  return toJobOrderView(jobOrder, { includeSourceOrderSheets: canViewOrderSheetProvenance(user), actor: user });
 }
 
 export interface QualityWorkQueueItem {
