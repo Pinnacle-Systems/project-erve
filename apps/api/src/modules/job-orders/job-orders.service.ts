@@ -1268,7 +1268,7 @@ export async function getProcessFlowQualityWorkPage(
         const candidateItem: QualityWorkQueueItem = {
           jobOrderId: job.id,
           jobOrderNumber: job.jobOrderNumber,
-          factory: job.factory,
+          factory: { id: job.factory.id, code: job.factory.code, name: job.factory.name },
           activity,
         };
         if (matchesQualityWorkFilters(candidateItem, filters)) items.push(candidateItem);

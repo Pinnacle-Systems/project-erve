@@ -52,6 +52,7 @@ These are additive read contracts. No schema, stored data, mutation endpoint, el
 | Full mobile suite | 47 files; **571 passed, 1 existing skip**. Includes OTA guards/services/tooling, auth, themes, existing operational screens and new Factory tests. |
 | Final prepared editor verification | **9 passed**, after the final review-panel focus/compact totals adjustment. |
 | API regressions | Job Order integration and historical queue-isolation suites: **95 passed** on the isolated `erve_test` database. Includes >50 assigned records, cursor/search/scope, actor/mapping isolation, restricted fields, image authorization, revisions, quantity caps/floors and existing mutation contracts. |
+| QA response compatibility | **7 passed** in the QA work suite, including pagination beyond 105 candidates and the minimal Factory identity projection. Internal activation status is excluded. |
 | Client/root test command | **57 passed** across 4 files. |
 | Targeted web regression | Existing Job Order required-action tests: **13 passed**. No web source changed; this is not a full web-suite claim. |
 | Build and static checks | Mobile production build, mobile/API/shared TypeScript checks, mobile ESLint, formatting of changed mobile/shared source and `git diff --check` passed. Existing large-chunk build warning remains. |

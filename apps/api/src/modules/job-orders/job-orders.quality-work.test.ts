@@ -242,6 +242,13 @@ function qaToken(roles: Array<'ADMIN' | 'QA_USER'>) {
 }
 
 describe('GET /job-orders/quality-work (QW1 pagination)', () => {
+  it('retains the minimal QA Factory identity when internal Factory viability is projected', async () => {
+    const graph = await createGraph();
+    await createJobOrderWithAvailableQualityWork(graph, 10);
+    const response = await request(app).get('/job-orders/quality-work').set('Authorization', `Bearer ${graph.admin.token}`).expect(200);
+    expect(response.body.data.items).toHaveLength(1);
+    expect(response.body.data.items[0].factory).toEqual({ id: graph.factory.id, code: graph.factory.code, name: graph.factory.name });
+  });
   it('pages through every eligible activity with a stable cursor and no duplicates or omissions', async () => {
     const graph = await createGraph();
     const { jobOrderId: id1 } = await createJobOrderWithAvailableQualityWork(graph, 4);

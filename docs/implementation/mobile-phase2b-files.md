@@ -4,6 +4,7 @@ Base: `cb7c201`. Branch: `feature/mobile-polishing-phase2b`. Only this sibling w
 
 | File | Responsibility |
 | --- | --- |
+| `apps/api/src/modules/job-orders/job-orders.quality-work.test.ts` | QA queue identity projection compatibility regression |
 | `apps/api/src/modules/job-orders/job-orders.service.ts` | Assigned scope, authorized Style/next-action and actor/Factory capability projections; legacy flag preserved |
 | `apps/api/src/modules/job-orders/job-orders.test.ts` | Paginated summary, authorization, backward compatibility and capability integration fixtures |
 | `apps/api/src/modules/job-orders/job-orders.validation.ts` | Optional ACTIVE/HISTORY assigned scope |
