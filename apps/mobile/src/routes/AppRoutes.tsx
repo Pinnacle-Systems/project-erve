@@ -16,9 +16,9 @@ import { QualityExecutionPage } from '../pages/qa/QualityExecutionPage.js';
 
 const QA_ROUTE_ROLES = [...QA_OPERATION_ROLES, 'MERCHANDISER'] as const;
 
-function DashboardRoute() {
+function DashboardRoute({ workspace = false }: { workspace?: boolean }) {
   const { user } = useAuth();
-  return user ? <DashboardPage user={user} /> : null;
+  return user ? <DashboardPage user={user} workspace={workspace} /> : null;
 }
 
 export function AppRoutes() {
@@ -33,6 +33,7 @@ export function AppRoutes() {
         }
       >
         <Route path="/dashboard" element={<DashboardRoute />} />
+        <Route path="/work" element={<DashboardRoute workspace />} />
         <Route
           path="/factory-tasks"
           element={

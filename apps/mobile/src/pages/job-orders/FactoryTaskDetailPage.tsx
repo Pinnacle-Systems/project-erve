@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { MobileStyleThumbnail } from '../../components/mobile/MobileStyleThumbnail.js';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import type {
@@ -77,6 +78,7 @@ function useTaskMutation(id: string, path: string) {
 export function FactoryTaskDetailPage() {
   const { user } = useAuth();
   const { id = '' } = useParams();
+  const { hash } = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [prepared, setPrepared] = useState<Record<string, string>>({});
@@ -95,6 +97,12 @@ export function FactoryTaskDetailPage() {
     queryFn: async () =>
       (await apiClient.get<ApiSuccessResponse<JobOrderDetail>>(`/job-orders/${id}`)).data.data,
   });
+  useEffect(() => {
+    if (!task.data || !hash) return;
+    const target = document.getElementById(hash.slice(1));
+    target?.scrollIntoView?.({ block: 'start' });
+    target?.focus({ preventScroll: true });
+  }, [task.data, hash]);
   const startQuality = useMutation({
     mutationFn: async ({ activityId, body }: { activityId: string; body?: object }) =>
       (
@@ -216,7 +224,9 @@ export function FactoryTaskDetailPage() {
   // rework happens offline, and QA (not Factory) acknowledges/readies it here
   // once told the correction is done. FACTORY_USER keeps read-only visibility
   // into reworkTasks below (rendered regardless of this flag).
-  const canPerformQaRework = Boolean(user?.roles.some((role) => role === 'ADMIN' || role === 'QA_USER'));
+  const canPerformQaRework = Boolean(
+    user?.roles.some((role) => role === 'ADMIN' || role === 'QA_USER'),
+  );
   // This page renders under both /job-orders/:id and /factory-tasks/:id
   // (FACTORY_USER), but /quality-executions/:id excludes FACTORY_USER — see
   // QA_EXECUTION_VIEW_ROLES. Gates the new attempt-history navigation so a
@@ -268,6 +278,18 @@ export function FactoryTaskDetailPage() {
         ← {user?.roles.includes('FACTORY_USER') ? 'My tasks' : 'Active job orders'}
       </Link>
       <section className="rounded-xl border border-border bg-surface p-4">
+        <div className="mb-3 flex items-center gap-3">
+          {job.primaryStyle?.consistent && (
+            <>
+              <MobileStyleThumbnail
+                styleId={job.primaryStyle.style.id}
+                image={job.primaryStyle.style.primaryImage}
+                label={job.primaryStyle.style.styleNumber}
+              />
+              <span className="text-sm">{job.primaryStyle.style.styleNumber}</span>
+            </>
+          )}
+        </div>
         <p className="text-sm text-muted-foreground">{job.factory.name}</p>
         <h1 className="text-2xl font-semibold">{job.jobOrderNumber}</h1>
         <div className="mt-3 border-l-2 border-primary pl-3">
@@ -462,7 +484,11 @@ export function FactoryTaskDetailPage() {
         </section>
       )}
 
-      <section className="rounded-xl border border-border bg-surface p-4">
+      <section
+        id="production"
+        tabIndex={-1}
+        className="rounded-xl border border-border bg-surface p-4"
+      >
         <h2 className="font-semibold">Production stages</h2>
         <ol className="mt-3 space-y-3">
           {job.stages.map((stage) => (
@@ -519,11 +545,17 @@ export function FactoryTaskDetailPage() {
       </section>
 
       {job.qualityActivities.length > 0 && (
-        <section className="space-y-3 rounded-xl border border-border bg-surface p-4">
+        <section
+          id="quality"
+          tabIndex={-1}
+          className="space-y-3 rounded-xl border border-border bg-surface p-4"
+        >
           <h2 className="font-semibold">Quality activities</h2>
           {job.qualityActivities.map((activity) => (
             <article
               key={activity.processFlowVersionStageId}
+              id={`quality-${activity.processFlowVersionStageId}`}
+              tabIndex={-1}
               className="rounded border border-border p-3"
             >
               <h3 className="font-medium">{activity.name}</h3>
@@ -545,8 +577,8 @@ export function FactoryTaskDetailPage() {
                     {activity.coverage.remainingQuantity ?? 'Pending prepared quantity'}
                   </p>
                   <p>
-                    Coverage {activity.coverage.state} · Passed {activity.coverage.passedBatches}{' '}
-                    · Failed {activity.coverage.failedBatches}
+                    Coverage {activity.coverage.state} · Passed {activity.coverage.passedBatches} ·
+                    Failed {activity.coverage.failedBatches}
                   </p>
                 </div>
               )}
@@ -564,7 +596,8 @@ export function FactoryTaskDetailPage() {
                     activity.qualityForm.executionScope === 'SIZE'
                       ? `Cycle ${cycle.attemptNumber}: ${cycle.sampleSizeCode ?? cycle.sampleSizeLabel ?? 'Size'} · Qty ${cycle.sampleQuantity} · ${cycle.status === 'DRAFT' ? 'IN PROGRESS' : cycle.outcome}`
                       : `Attempt ${cycle.attemptNumber}: ${cycle.status === 'DRAFT' ? 'IN PROGRESS' : cycle.outcome}`;
-                  return activity.qualityForm.executionScope !== 'SIZE' && canViewQaExecutionDetail ? (
+                  return activity.qualityForm.executionScope !== 'SIZE' &&
+                    canViewQaExecutionDetail ? (
                     <button
                       key={cycle.id}
                       type="button"
@@ -587,15 +620,19 @@ export function FactoryTaskDetailPage() {
                   distinct, read-only history entry, never "Continue"/"View
                   Inspection" for an actionable record. Same role gate as
                   that button — never broadened to FACTORY_USER. */}
-              {!activity.execution && activity.historyEntryExecutionId && canViewQaExecutionDetail && (
-                <button
-                  type="button"
-                  className="mt-2 min-h-11 rounded border border-border px-4 text-sm"
-                  onClick={() => navigate(`/quality-executions/${activity.historyEntryExecutionId}`)}
-                >
-                  View cancelled batch history
-                </button>
-              )}
+              {!activity.execution &&
+                activity.historyEntryExecutionId &&
+                canViewQaExecutionDetail && (
+                  <button
+                    type="button"
+                    className="mt-2 min-h-11 rounded border border-border px-4 text-sm"
+                    onClick={() =>
+                      navigate(`/quality-executions/${activity.historyEntryExecutionId}`)
+                    }
+                  >
+                    View cancelled batch history
+                  </button>
+                )}
               {/* KNOWN PRE-EXISTING GAP (found while fixing the new history navigation
                   above, not corrected here — it's a materially different, two-sided
                   problem): this button has no role gate at all. For JOB_ORDER scope it
@@ -814,7 +851,11 @@ export function FactoryTaskDetailPage() {
         </section>
       )}
 
-      <section className="rounded-xl border border-border bg-surface p-4">
+      <section
+        id="prepared"
+        tabIndex={-1}
+        className="rounded-xl border border-border bg-surface p-4"
+      >
         <h2 className="font-semibold">Final quantities ready for QA</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Enter the cumulative quantity currently ready for Final QA. You can increase it as more

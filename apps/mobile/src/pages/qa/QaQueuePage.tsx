@@ -1,8 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import type { ApiErrorResponse, ApiSuccessResponse, PaginatedResponse, QualityWorkItem } from '@erve/types';
+import type {
+  ApiErrorResponse,
+  ApiSuccessResponse,
+  PaginatedResponse,
+  QualityWorkItem,
+} from '@erve/types';
 import { apiClient } from '../../lib/api-client.js';
 
 type QualityWorkFilter =
@@ -26,11 +31,10 @@ function errorMessage(error: unknown) {
 export function QaQueuePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedFilter = searchParams.get('filter');
-  const initialFilter = QUALITY_FILTERS.includes(requestedFilter as QualityWorkFilter)
+  const filter = QUALITY_FILTERS.includes(requestedFilter as QualityWorkFilter)
     ? (requestedFilter as QualityWorkFilter)
     : '';
-  const [filter, setFilter] = useState<QualityWorkFilter | ''>(initialFilter);
-  const [search, setSearch] = useState('');
+  const search = searchParams.get('search') ?? '';
 
   // GET /job-orders/quality-work is cursor-paginated and server-filtered
   // (QW1) — status/conflict/factory/search are all applied by the server,
@@ -77,7 +81,17 @@ export function QaQueuePage() {
         placeholder="Job order, activity or factory"
         aria-label="Search QA work"
         value={search}
-        onChange={(event) => setSearch(event.target.value)}
+        onChange={(event) =>
+          setSearchParams(
+            (previous) => {
+              const next = new URLSearchParams(previous);
+              if (event.target.value) next.set('search', event.target.value);
+              else next.delete('search');
+              return next;
+            },
+            { replace: true },
+          )
+        }
       />
       <select
         className="min-h-12 w-full rounded-md border border-border bg-surface px-3"
@@ -85,8 +99,15 @@ export function QaQueuePage() {
         value={filter}
         onChange={(event) => {
           const nextFilter = event.target.value as QualityWorkFilter | '';
-          setFilter(nextFilter);
-          setSearchParams(nextFilter ? { filter: nextFilter } : {}, { replace: true });
+          setSearchParams(
+            (previous) => {
+              const next = new URLSearchParams(previous);
+              if (nextFilter) next.set('filter', nextFilter);
+              else next.delete('filter');
+              return next;
+            },
+            { replace: true },
+          );
         }}
       >
         <option value="">All statuses</option>
@@ -128,7 +149,7 @@ export function QaQueuePage() {
           return (
             <Link
               key={`${item.jobOrderId}:${item.activity.processFlowVersionStageId}`}
-              to={`/job-orders/${item.jobOrderId}`}
+              to={`/job-orders/${item.jobOrderId}#quality-${item.activity.processFlowVersionStageId}`}
               className="block rounded-xl border border-border bg-surface p-4 shadow-sm"
             >
               <div className="flex justify-between gap-3">

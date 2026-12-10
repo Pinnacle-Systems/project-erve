@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import type {
@@ -27,6 +27,10 @@ function message(error: unknown): string {
 }
 
 export function FactoryTaskListPage() {
+  const [params] = useSearchParams();
+  const section = ['production', 'prepared', 'quality'].find(
+    (value) => value === params.get('section'),
+  );
   const [search, setSearch] = useState('');
   const tasks = useQuery({
     queryKey: ['factory-tasks', search],
@@ -41,7 +45,15 @@ export function FactoryTaskListPage() {
   return (
     <main className="min-h-full space-y-4 bg-background px-4 py-5">
       <div>
-        <h1 className="text-2xl font-semibold">My factory tasks</h1>
+        <h1 className="text-2xl font-semibold">
+          {section === 'prepared'
+            ? 'Prepared quantities'
+            : section === 'production'
+              ? 'Production'
+              : section === 'quality'
+                ? 'Quality status'
+                : 'My factory tasks'}
+        </h1>
         <p className="text-sm text-muted-foreground">
           Confirm jobs and record production progress.
         </p>
@@ -79,7 +91,7 @@ export function FactoryTaskListPage() {
         {tasks.data?.items.map((task) => (
           <Link
             key={task.id}
-            to={`/factory-tasks/${task.id}`}
+            to={`/factory-tasks/${task.id}${section ? `#${section}` : ''}`}
             className="block rounded-xl border border-border bg-surface p-4 shadow-sm"
           >
             <div className="flex items-start justify-between gap-3">

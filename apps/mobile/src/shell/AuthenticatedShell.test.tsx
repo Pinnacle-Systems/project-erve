@@ -2,7 +2,12 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import {
+  createMemoryRouter,
+  createRoutesFromElements,
+  RouterProvider,
+  Route,
+} from 'react-router-dom';
 import { type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import type { AuthUser } from '@erve/types';
 import { apiClient, setStoredToken } from '@erve/client';
@@ -64,20 +69,23 @@ async function renderShellAt(path: string): Promise<void> {
     throw new Error(`Unexpected request: ${config.url}`);
   }) satisfies AxiosAdapter;
 
+  const router = createMemoryRouter(
+    createRoutesFromElements(
+      <Route element={<AuthenticatedShell />}>
+        <Route path="/one" element={<div>Page One</div>} />
+        <Route path="/two" element={<div>Page Two</div>} />
+        <Route path="/factory-tasks/:id" element={<input aria-label="Quantity" />} />
+      </Route>,
+    ),
+    { initialEntries: [path] },
+  );
   act(() => {
     root.render(
-      <MemoryRouter initialEntries={[path]}>
-        <ThemeProvider theme="default" density="comfortable">
-          <AuthProvider>
-            <Routes>
-              <Route element={<AuthenticatedShell />}>
-                <Route path="/one" element={<div>Page One</div>} />
-                <Route path="/two" element={<div>Page Two</div>} />
-              </Route>
-            </Routes>
-          </AuthProvider>
-        </ThemeProvider>
-      </MemoryRouter>,
+      <ThemeProvider theme="default" density="comfortable">
+        <AuthProvider>
+          <RouterProvider router={router} />
+        </AuthProvider>
+      </ThemeProvider>,
     );
   });
   await act(async () => {
@@ -86,6 +94,26 @@ async function renderShellAt(path: string): Promise<void> {
 }
 
 describe('AuthenticatedShell', () => {
+  it('hides persistent navigation on transaction entry and protects edited fields on Back', async () => {
+    await renderShellAt('/factory-tasks/job-1');
+    expect(container.querySelector('nav')).toBeNull();
+    expect(container.querySelector('a[aria-label="Back to assigned jobs"]')).not.toBeNull();
+    const input = container.querySelector('input')!;
+    act(() => input.dispatchEvent(new Event('input', { bubbles: true })));
+    act(() => (container.querySelector('header a') as HTMLAnchorElement).click());
+    expect(document.body.textContent).toContain('Leave this transaction?');
+    act(() =>
+      (
+        [...document.querySelectorAll('button')].find(
+          (button) => button.textContent === 'Stay',
+        ) as HTMLButtonElement
+      ).click(),
+    );
+    expect(container.querySelector('input')).not.toBeNull();
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
   it('renders the account trigger alongside routed page content on one authenticated route', async () => {
     await renderShellAt('/one');
 
@@ -104,7 +132,7 @@ describe('AuthenticatedShell', () => {
     await renderShellAt('/one');
 
     const shell = container.firstElementChild as HTMLElement;
-    const content = shell.lastElementChild as HTMLElement;
+    const content = shell.querySelector('.mobile-content') as HTMLElement;
     expect(shell.className).toContain('h-full');
     expect(shell.className).toContain('overflow-hidden');
     expect(content.className).toContain('min-h-0');

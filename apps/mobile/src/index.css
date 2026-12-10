@@ -40,6 +40,196 @@
 }
 
 @layer components {
+  .mobile-shell {
+    font-size: 14px;
+  }
+  .mobile-app-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 56px;
+    flex-shrink: 0;
+    padding: 4px 12px;
+    border-bottom: 1px solid var(--erp-color-border);
+    background: var(--erp-color-surface);
+  }
+  .mobile-brand {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    flex-shrink: 0;
+  }
+  .mobile-brand img {
+    width: 108px;
+    height: auto;
+    background: white;
+    border-radius: 4px;
+    padding: 3px;
+  }
+  .mobile-screen-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 650;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mobile-icon-button {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .mobile-content {
+    padding-bottom: var(--ota-banner-height, 0px);
+  }
+  .mobile-bottom-nav {
+    display: flex;
+    flex-shrink: 0;
+    justify-content: space-evenly;
+    min-height: 60px;
+    border-top: 1px solid var(--erp-color-border);
+    background: var(--erp-color-surface);
+    margin-bottom: var(--ota-banner-height, 0px);
+  }
+  .mobile-bottom-nav a {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 3px;
+    min-height: 56px;
+    min-width: 44px;
+    font-size: 12px;
+    color: var(--erp-color-muted-foreground);
+  }
+  .mobile-bottom-nav a.active {
+    color: var(--erp-text-link);
+    font-weight: 650;
+  }
+  .mobile-home {
+    min-height: 100%;
+    padding: 14px 16px 22px;
+    background: var(--erp-color-app-bg);
+  }
+  .mobile-workspace-line {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .mobile-workspace-line h1 {
+    font-size: 16px;
+    font-weight: 650;
+  }
+  .mobile-workspace-line > span {
+    color: var(--erp-color-muted-foreground);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    text-align: right;
+  }
+  .mobile-attention {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 52px;
+    padding: 10px 12px;
+    margin-bottom: 14px;
+    border: 1px solid var(--erp-color-border);
+    border-radius: 13px;
+    background: var(--erp-color-surface);
+  }
+  .mobile-attention-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--erp-text-link);
+  }
+  .mobile-home-tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+  .mobile-tile {
+    display: grid;
+    grid-template-columns: 32px 1fr;
+    align-content: start;
+    gap: 8px;
+    min-height: 112px;
+    padding: 12px;
+    border: 1px solid var(--erp-color-border);
+    border-radius: 13px;
+    background: var(--erp-color-surface);
+  }
+  .mobile-tile-icon {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--erp-text-link) 9%, transparent);
+    color: var(--erp-text-link);
+  }
+  .mobile-tile-chevron {
+    justify-self: end;
+    color: var(--erp-color-muted-foreground);
+  }
+  .mobile-tile-copy {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: 3px;
+    overflow-wrap: anywhere;
+  }
+  .mobile-tile strong {
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .mobile-tile small {
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--erp-color-muted-foreground);
+  }
+  .mobile-transaction-card {
+    display: block;
+    border: 1px solid var(--erp-color-border);
+    border-radius: 13px;
+    background: var(--erp-color-surface);
+    padding: 12px;
+    overflow-wrap: anywhere;
+  }
+  .mobile-style-thumbnail {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 44px;
+    height: 54px;
+    border-radius: 7px;
+    overflow: hidden;
+    background: var(--erp-color-surface-muted);
+    color: var(--erp-color-muted-foreground);
+    font-size: 11px;
+  }
+  .mobile-style-thumbnail img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .mobile-state {
+    padding: 16px;
+    border: 1px solid var(--erp-color-border);
+    border-radius: 13px;
+    background: var(--erp-color-surface);
+  }
+  .mobile-shell :is(a, button, input, select, textarea):focus-visible {
+    outline: 2px solid var(--erp-text-link);
+    outline-offset: 2px;
+  }
+  .mobile-shell [id] {
+    scroll-margin-top: 12px;
+  }
   .login-page {
     box-sizing: border-box;
     height: 100%;

@@ -1,60 +1,72 @@
-import { Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { AccountMenu } from './AccountMenu.js';
-import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext.js';
-import { QA_OPERATION_ROLES } from '@erve/shared';
 import { BiometricEnrollmentOffer } from './BiometricEnrollmentOffer.js';
+import { screenContext, secondaryNavigation } from './mobile-navigation.js';
+import { MobileIcon } from '../components/mobile/MobileIcon.js';
+import { FocusedTransactionLayout } from './FocusedTransactionLayout.js';
+import erveLogo from '../../branding/erve-logo.png';
 
-const QA_ROUTE_ROLES = [...QA_OPERATION_ROLES, 'MERCHANDISER'] as const;
-
-/**
- * Wraps every authenticated route (see routes/AppRoutes.tsx) with a header
- * carrying the account trigger, so theme selection and log out live in one
- * place instead of being duplicated onto each page. Individual pages own
- * The shell owns the remaining viewport and is the only authenticated scroll
- * boundary. Pages fill this content region without creating nested viewports.
- */
 export function AuthenticatedShell() {
   const { user } = useAuth();
-  return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <header className="z-10 flex shrink-0 items-center justify-between border-b border-border bg-surface/95 px-4 py-2 backdrop-blur-sm">
-        <div className="flex items-center gap-4">
-          <Link to="/dashboard" className="text-sm font-semibold text-foreground">
-            Erve
+  const { pathname } = useLocation();
+  const screen = screenContext(pathname, user?.roles ?? []);
+  const secondary = secondaryNavigation(user?.roles ?? []);
+  const title = pathname === '/work' ? (secondary?.title ?? screen.title) : screen.title;
+  const content = (
+    <>
+      <header className="mobile-app-header">
+        {screen.back ? (
+          <Link
+            to={screen.back}
+            className="mobile-icon-button"
+            aria-label={`Back to ${screen.focused ? (screen.back === '/qa' ? 'QA Work' : screen.back === '/factory-tasks' ? 'assigned jobs' : 'Job Orders') : 'Home'}`}
+          >
+            <MobileIcon name="back" />
           </Link>
-          {user?.roles.includes('FACTORY_USER') && (
-            <Link
-              to="/factory-tasks"
-              className="min-h-11 content-center text-sm text-[var(--erp-text-link)]"
-            >
-              My tasks
-            </Link>
-          )}
-          {user?.roles.some((role) =>
-            QA_ROUTE_ROLES.some((allowedRole) => allowedRole === role),
-          ) && (
-            <>
-              <Link to="/qa" className="min-h-11 content-center text-sm text-[var(--erp-text-link)]">
-                QA
-              </Link>
-              <Link
-                to="/factory-rework"
-                className="min-h-11 content-center text-sm text-[var(--erp-text-link)]"
-              >
-                Reinspection Handoff
-              </Link>
-            </>
-          )}
-        </div>
+        ) : (
+          <Link to="/dashboard" className="mobile-brand" aria-label="ERVE Home">
+            <img src={erveLogo} alt="ERVE India" />
+          </Link>
+        )}
+        <span className="mobile-screen-title">{title}</span>
         <AccountMenu />
       </header>
       <BiometricEnrollmentOffer />
-      {/* The OTA update banner floats over the bottom of the screen; it publishes its height
-          here so the last control on a page (e.g. a Submit button) can scroll clear of it. */}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-[var(--ota-banner-height,0px)]">
+      <div
+        className="mobile-content min-h-0 flex-1 overflow-y-auto overscroll-y-contain"
+        key={pathname}
+      >
         <Outlet />
       </div>
+      {!screen.focused && (
+        <nav className="mobile-bottom-nav" aria-label="Main navigation">
+          <NavLink to="/dashboard">
+            <MobileIcon name="home" />
+            <span>Home</span>
+          </NavLink>
+          {secondary && (
+            <NavLink
+              to={secondary.to}
+              className={({ isActive }) =>
+                isActive || (pathname !== '/dashboard' && pathname !== '/work') ? 'active' : ''
+              }
+            >
+              <MobileIcon name="jobs" />
+              <span>{secondary.title}</span>
+            </NavLink>
+          )}
+        </nav>
+      )}
+    </>
+  );
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden mobile-shell">
+      {screen.focused ? (
+        <FocusedTransactionLayout key={pathname}>{content}</FocusedTransactionLayout>
+      ) : (
+        content
+      )}
     </div>
   );
 }

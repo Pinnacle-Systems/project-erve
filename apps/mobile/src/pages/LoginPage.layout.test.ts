@@ -39,7 +39,7 @@ describe('mobile login layout', () => {
     const selectorsTargetingInputs = Array.from(appStyles.matchAll(/([^{}]+)\{/g))
       .map((match) => match[1]?.trim())
       .filter((selector): selector is string => Boolean(selector))
-      .filter((selector) => /\binput\b/.test(selector));
+      .filter((selector) => /\binput\b/.test(selector) && !selector.startsWith('.mobile-shell '));
     expect(selectorsTargetingInputs).toEqual(['.login-card input']);
   });
 

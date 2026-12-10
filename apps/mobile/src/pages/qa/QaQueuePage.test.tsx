@@ -27,7 +27,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function item(n: number, status: QualityWorkItem['activity']['status'] = 'IN_PROGRESS'): QualityWorkItem {
+function item(
+  n: number,
+  status: QualityWorkItem['activity']['status'] = 'IN_PROGRESS',
+): QualityWorkItem {
   return {
     jobOrderId: `job-${n}`,
     jobOrderNumber: `JO-${String(n).padStart(3, '0')}`,
@@ -38,7 +41,12 @@ function item(n: number, status: QualityWorkItem['activity']['status'] = 'IN_PRO
       name: 'Inline Inspection',
       status,
       eligible: false,
-      qualityForm: { id: 'form', code: 'FORM', name: 'Inline Inspection', executionScope: 'JOB_ORDER' },
+      qualityForm: {
+        id: 'form',
+        code: 'FORM',
+        name: 'Inline Inspection',
+        executionScope: 'JOB_ORDER',
+      },
       qualityFormVersion: { id: 'form-version', versionNumber: 1 },
       executionMode: 'IN_PROCESS',
       associatedProductionActivity: null,
@@ -64,6 +72,39 @@ function page(items: QualityWorkItem[], nextCursor: string | null) {
 }
 
 describe('mobile QA work list (QW1 paginated contract)', () => {
+  it('applies a home activity search on the server and preserves it when changing status', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue(page([item(1)], null));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    act(() =>
+      root.render(
+        <MemoryRouter initialEntries={['/qa?search=PPM']}>
+          <QueryClientProvider client={client}>
+            <QaQueuePage />
+          </QueryClientProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(vi.mocked(apiClient.get).mock.calls.at(-1)?.[1]).toMatchObject({
+        params: { search: 'PPM' },
+      }),
+    );
+    const select = container.querySelector('select')!;
+    act(() => {
+      select.value = 'AVAILABLE';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await vi.waitFor(() =>
+      expect(vi.mocked(apiClient.get).mock.calls.at(-1)?.[1]).toMatchObject({
+        params: { search: 'PPM', status: 'AVAILABLE' },
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(
+        container.querySelector('a[href="/job-orders/job-1#quality-quality-1"]'),
+      ).not.toBeNull(),
+    );
+  });
   it('renders the server-paginated queue rather than a single unpaginated array', async () => {
     vi.mocked(apiClient.get).mockResolvedValue(page([item(1)], null));
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
