@@ -33,4 +33,4 @@ Base: `cb7c201`. Branch: `feature/mobile-polishing-phase2b`. Only this sibling w
 | `packages/shared/src/index.ts` | Export the shared Factory runtime presentation helper |
 | `packages/types/src/operations.ts` | Optional assigned Style/next-action and detail capability response types |
 
-No native dependency/configuration, schema, client transport, authentication implementation or web application source changed. Local evidence harnesses and captures live under the original checkout?s ignored `.artifacts/mobile-phase2b/`; the compact ZIP includes the representative evidence and an implementation patch.
+No native dependency/configuration, schema, client transport, authentication implementation or web application source changed. Local evidence harnesses and captures live under the original checkout's ignored `.artifacts/mobile-phase2b/`; the compact ZIP includes the representative evidence and an implementation patch.
