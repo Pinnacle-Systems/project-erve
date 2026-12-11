@@ -12,9 +12,20 @@ import { QaQueuePage } from '../pages/qa/QaQueuePage.js';
 import { useAuth } from '../auth/AuthContext.js';
 import { OperationalJobOrderListPage } from '../pages/job-orders/OperationalJobOrderListPage.js';
 import { QA_EXECUTION_VIEW_ROLES, QA_OPERATION_ROLES } from '@erve/shared';
+import { MobileContractRoute } from '../components/mobile/MobileContractRoute.js';
+import { QualityActivityPage } from '../pages/qa/QualityActivityPage.js';
 import { QualityExecutionPage } from '../pages/qa/QualityExecutionPage.js';
 
 const QA_ROUTE_ROLES = [...QA_OPERATION_ROLES, 'MERCHANDISER'] as const;
+
+function QualityQueueRoute() {
+  const { user } = useAuth();
+  return (
+    <MobileContractRoute contract="qualityWork">
+      <QaQueuePage readOnly={!user?.roles.some((role) => role === 'ADMIN' || role === 'QA_USER')} />
+    </MobileContractRoute>
+  );
+}
 
 function DashboardRoute({ workspace = false }: { workspace?: boolean }) {
   const { user } = useAuth();
@@ -38,7 +49,9 @@ export function AppRoutes() {
           path="/factory-tasks"
           element={
             <RoleRoute allowed={['FACTORY_USER']}>
-              <FactoryTaskListPage />
+              <MobileContractRoute contract="assignedTasks">
+                <FactoryTaskListPage />
+              </MobileContractRoute>
             </RoleRoute>
           }
         />
@@ -78,7 +91,17 @@ export function AppRoutes() {
           path="/qa"
           element={
             <RoleRoute allowed={QA_ROUTE_ROLES}>
-              <QaQueuePage />
+              <QualityQueueRoute />
+            </RoleRoute>
+          }
+        />
+        <Route
+          path="/quality-work/:jobOrderId/:activityId"
+          element={
+            <RoleRoute allowed={QA_ROUTE_ROLES}>
+              <MobileContractRoute contract="qualityWork">
+                <QualityActivityPage />
+              </MobileContractRoute>
             </RoleRoute>
           }
         />

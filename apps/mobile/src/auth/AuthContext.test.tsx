@@ -16,6 +16,8 @@ import {
 } from '@erve/client';
 import type { AuthUser } from '@erve/types';
 import { AuthProvider, useAuth } from './AuthContext.js';
+import { AUTH_EXPIRED_EVENT } from '../lib/api-client.js';
+import { queryClient } from '../lib/query-client.js';
 
 const TEST_USER: AuthUser = {
   id: 'user-1',
@@ -24,6 +26,8 @@ const TEST_USER: AuthUser = {
   name: 'Test Driver',
   roles: ['DISTRIBUTOR'],
 };
+
+const FACTORY_TASKS_KEY = ['factory-tasks', 'active', undefined, ''];
 
 function ok<T>(config: InternalAxiosRequestConfig, data: T): AxiosResponse<T> {
   return { data, status: 200, statusText: 'OK', headers: {}, config };
@@ -58,6 +62,7 @@ afterEach(() => {
     root.unmount();
   });
   container.remove();
+  queryClient.clear();
   apiClient.defaults.adapter = originalAdapter;
   sessionStorage.clear();
   localStorage.clear();
@@ -341,7 +346,7 @@ describe('mobile AuthContext — failed refresh', () => {
 });
 
 describe('mobile AuthContext — logout', () => {
-  it('calls /auth/logout and clears sessionStorage, the API client token, and user state', async () => {
+  it('clears private cache as logout starts and ends the local session', async () => {
     setStoredToken('valid-token');
     let logoutCalls = 0;
 
@@ -358,14 +363,76 @@ describe('mobile AuthContext — logout', () => {
 
     const { latest } = await renderAuth();
     expect(latest().status).toBe('authenticated');
+    queryClient.setQueryData(FACTORY_TASKS_KEY, ['factory-a-order']);
 
     await act(async () => {
-      await latest().logout();
+      const logout = latest().logout();
+      const cachedDuringLogout = queryClient.getQueryData(FACTORY_TASKS_KEY);
+      await logout;
+      expect(cachedDuringLogout).toBeUndefined();
     });
 
     expect(logoutCalls).toBe(1);
     expect(latest().status).toBe('unauthenticated');
     expect(latest().user).toBeNull();
     expect(getStoredToken()).toBeNull();
+  });
+});
+
+describe('mobile AuthContext — private cache', () => {
+  it('evicts one account’s data and cancels its query before accepting another login', async () => {
+    setStoredToken('factory-a-token');
+    const initialUser: AuthUser = { ...TEST_USER, roles: ['FACTORY_USER'] };
+    const nextUser: AuthUser = { ...initialUser, id: 'user-2', email: 'other-factory@test.local' };
+    apiClient.defaults.adapter = vi.fn(async (config: InternalAxiosRequestConfig) =>
+      ok(config, { success: true, data: initialUser }),
+    ) satisfies AxiosAdapter;
+    const { latest } = await renderAuth();
+    expect(latest().user).toEqual(initialUser);
+
+    queryClient.setQueryData(FACTORY_TASKS_KEY, ['factory-a-order']);
+    let oldSignal: AbortSignal | undefined;
+    let finishOldRequest!: (rows: string[]) => void;
+    const oldRequest = queryClient
+      .fetchQuery({
+        queryKey: FACTORY_TASKS_KEY,
+        queryFn: ({ signal }) => {
+          oldSignal = signal;
+          return new Promise<string[]>((resolve) => {
+            finishOldRequest = resolve;
+          });
+        },
+      })
+      .catch(() => undefined);
+    expect(oldSignal?.aborted).toBe(false);
+
+    act(() => {
+      latest().login('factory-b-token', nextUser);
+    });
+    finishOldRequest(['another-factory-a-order']);
+    await oldRequest;
+
+    expect(latest().user).toEqual(nextUser);
+    expect(oldSignal?.aborted).toBe(true);
+    expect(queryClient.getQueryData(FACTORY_TASKS_KEY)).toBeUndefined();
+  });
+
+  it('clears cached records synchronously when authorization expires', async () => {
+    setStoredToken('valid-token');
+    apiClient.defaults.adapter = vi.fn(async (config: InternalAxiosRequestConfig) =>
+      ok(config, { success: true, data: TEST_USER }),
+    ) satisfies AxiosAdapter;
+    const { latest } = await renderAuth();
+    expect(latest().status).toBe('authenticated');
+    queryClient.setQueryData(FACTORY_TASKS_KEY, ['factory-a-order']);
+
+    await act(async () => {
+      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+      const cachedDuringSignOut = queryClient.getQueryData(FACTORY_TASKS_KEY);
+      await flushMicrotasks();
+      expect(cachedDuringSignOut).toBeUndefined();
+    });
+
+    expect(latest().status).toBe('unauthenticated');
   });
 });

@@ -72,6 +72,15 @@ function page(items: QualityWorkItem[], nextCursor: string | null) {
 }
 
 describe('mobile QA work list (QW1 paginated contract)', () => {
+  it('uses the pinned form-code contract independently of configurable activity names', async () => {
+    const value = item(7); value.activity.name = 'Custom renamed meeting'; value.activity.qualityForm.code = 'PPM';
+    vi.mocked(apiClient.get).mockResolvedValue(page([value], null));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => root.render(<MemoryRouter initialEntries={['/qa?formCode=PPM']}><QueryClientProvider client={client}><QaQueuePage /></QueryClientProvider></MemoryRouter>));
+    await vi.waitFor(() => expect(container.textContent).toContain('Custom renamed meeting'));
+    expect(apiClient.get).toHaveBeenCalledWith('/job-orders/quality-work', expect.objectContaining({ params: expect.objectContaining({ formCode: 'PPM' }) }));
+    expect(container.querySelector('a[href="/quality-work/job-7/quality-7"]')).not.toBeNull();
+  });
   it('applies a home activity search on the server and preserves it when changing status', async () => {
     vi.mocked(apiClient.get).mockResolvedValue(page([item(1)], null));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -101,7 +110,7 @@ describe('mobile QA work list (QW1 paginated contract)', () => {
     );
     await vi.waitFor(() =>
       expect(
-        container.querySelector('a[href="/job-orders/job-1#quality-quality-1"]'),
+        container.querySelector('a[href="/quality-work/job-1/quality-1"]'),
       ).not.toBeNull(),
     );
   });

@@ -174,7 +174,7 @@ async function settle() {
     }
   }
 }
-async function renderPage(data = detail(), roles: Role[] = ['QA_USER']) {
+async function renderPage(data = detail(), roles: Role[] = ['QA_USER'], path = '/qa/job-1') {
   latest = clone(data);
   vi.mocked(useAuth).mockReturnValue({
     user: { id: 'user', name: 'User', email: 'u@test', mobile: null, roles },
@@ -192,7 +192,7 @@ async function renderPage(data = detail(), roles: Role[] = ['QA_USER']) {
     root.render(
       createElement(
         MemoryRouter,
-        { initialEntries: ['/qa/job-1'] },
+        { initialEntries: [path] },
         createElement(
           QueryClientProvider,
           { client: qc },
@@ -365,7 +365,7 @@ describe('rendered mobile QA form workflow', () => {
       sampleQuantity: 5,
       decision: null,
     };
-    successfulUpdate(() => {});
+    successfulUpdate(next => {next.sessions[0].forms[0].checklist[0].status='NO';next.sessions[0].forms[0].version=2;});
     await renderPage(data);
 
     // DEMO-005: there is no decision selector — a calculated FAIL comes
@@ -374,6 +374,12 @@ describe('rendered mobile QA form workflow', () => {
     await act(async () =>
       (firstResponse.querySelector('input[value="NO"]') as HTMLInputElement).click(),
     );
+    await click('Finalize size M');
+    expect(container.textContent).toContain('Save the size form before finalizing');
+    expect(document.body.querySelector('[role=dialog]')).toBeNull();
+    await click('Save size form');
+    await settle();
+    vi.mocked(apiClient.request).mockClear();
     await click('Finalize size M');
     expect(
       Array.from(document.body.querySelectorAll('[role="dialog"]')).some((dialog) =>
@@ -507,7 +513,7 @@ describe('rendered mobile QA form workflow', () => {
     await act(async () => {});
     expect(
       (container.querySelector('[aria-label="M accepted"]') as HTMLInputElement).disabled,
-    ).toBe(false);
+    ).toBe(role === 'MERCHANDISER');
     expect(currentForms()[0]!.status).toBe('DRAFT');
     expect(currentForms()[2]!.status).toBe('DRAFT');
   });
@@ -892,4 +898,163 @@ describe('rendered mobile QA form workflow', () => {
     expect(container.textContent).toContain('\u2713Yes');
     expect(container.textContent).toContain('sample quantity 5 · decision PASS · FINALIZED');
   });
+});
+
+it('pins requested historical session and form while another size is editable', async () => {
+  const data = detail();
+  data.sessions.push({
+    ...clone(data.sessions[0]),
+    id: 'old',
+    cycleNumber: 2,
+    status: 'FINALIZED',
+    forms: [{ ...form('old-s', 'XS'), status: 'FINALIZED', inspectionRemarks: 'historical only' }],
+  });
+  await renderPage(data, ['QA_USER'], '/qa/job-1?sessionId=old&formId=old-s');
+  expect(container.querySelector('[aria-label="Inspection remarks"]').value).toBe(
+    'historical only',
+  );
+  expect(container.textContent).not.toContain('Save size form');
+});
+it('keeps Merchandiser draft access read only', async () => {
+  await renderPage(detail(), ['MERCHANDISER']);
+  expect(container.textContent).not.toContain('Save size form');
+  expect(container.querySelector('input[type=file]')).toBeNull();
+});
+it('keeps dirty sibling drafts and blocks finalization of unsaved visible edits', async () => {
+  await renderPage();
+  await change('Inspection remarks', 'unsaved S');
+  await click('Size M');
+  await change('Inspection remarks', 'unsaved M');
+  await click('Finalize size M');
+  expect(apiClient.request).not.toHaveBeenCalled();
+  expect(container.textContent).toMatch(/save.*before finaliz/i);
+  successfulUpdate((data) => {
+    data.sessions[0].forms[1].inspectionRemarks = 'unsaved M';
+  });
+  await click('Save size form');
+  await settle();
+  expect(container.querySelector('[data-transaction-dirty=true]')).not.toBeNull();
+  await click('Size S');
+  expect(container.querySelector('[aria-label="Inspection remarks"]').value).toBe('unsaved S');
+});
+
+it('keeps an immutable failed Process Flow Sample historical cycle read only for a Merchandiser', async () => {
+  const data = detail([form('past', 'XS')]);
+  data.sessions[0].status = 'FINALIZED';
+  data.sessions[0].forms[0].status = 'FINALIZED';
+  data.sessions[0].processFlowPpSample = {
+    executionId: 'old',
+    processFlowActivityId: 'sample',
+    qualityFormVersionId: 'v1',
+    sampleQuantity: 2,
+    decision: 'FAIL',
+  };
+  await renderPage(data, ['MERCHANDISER'], '/qa/job-1?sessionId=session-1&formId=past');
+  expect(container.textContent).not.toContain('Reopen size');
+  expect(container.textContent).not.toContain('Finalize size');
+  expect(container.textContent).toContain('decision FAIL');
+});
+it('keeps input on a recoverable refetch and withdraws it on authorization failure', async () => {
+  await renderPage();
+  await change('Inspection remarks', 'unsaved');
+  vi.mocked(apiClient.get).mockRejectedValueOnce({
+    isAxiosError: true,
+    response: { status: 503, data: { error: { code: 'UNAVAILABLE' } } },
+  });
+  await act(async () => {
+    await currentQueryClient.refetchQueries({ queryKey: ['qa-detail', 'job-1'] });
+  });
+  await settle();
+  expect(container.querySelector('[aria-label="Inspection remarks"]').value).toBe('unsaved');
+  vi.mocked(apiClient.get).mockRejectedValueOnce({
+    isAxiosError: true,
+    response: { status: 403, data: { error: { code: 'FORBIDDEN' } } },
+  });
+  await act(async () => {
+    await currentQueryClient.refetchQueries({ queryKey: ['qa-detail', 'job-1'] });
+  });
+  await settle();
+  expect(container.querySelector('[aria-label="Inspection remarks"]')).toBeNull();
+});
+
+it('retains the exact failed save request and prevents same-frame duplicate taps', async () => {
+  await renderPage();
+  await change('Inspection remarks', 'Retained version one');
+  vi.mocked(apiClient.request).mockRejectedValueOnce(new Error('Connection failed'));
+  await act(async () => {
+    button('Save size form').click();
+    button('Save size form').click();
+  });
+  await settle();
+  expect(apiClient.request).toHaveBeenCalledTimes(1);
+  expect(button('Save size form').disabled).toBe(true);
+  const first = vi.mocked(apiClient.request).mock.calls[0][0];
+  successfulUpdate((data) => {
+    const f = data.sessions[0].forms[0];
+    f.inspectionRemarks = 'Retained version one';
+    f.version = 2;
+  });
+  await click('Retry exact request');
+  await settle();
+  expect(vi.mocked(apiClient.request).mock.calls[1][0]).toEqual(first);
+  expect(container.querySelector('[data-transaction-dirty=true]')).toBeNull();
+});
+it('locates the first missing pinned question, then the remaining evidence requirement', async () => {
+  const data = detail([form('custom', 'M')]);
+  const session = data.sessions[0];
+  session.processFlowPpSample = {
+    executionId: 'sample',
+    processFlowActivityId: 'stage',
+    qualityFormVersionId: 'v1',
+    sampleQuantity: 2,
+    decision: null,
+  };
+  session.forms[0].checklist = [
+    { itemCode: 'CUSTOM_ABC', label: 'Owner reviewed trim', status: null, remarks: null },
+  ];
+  await renderPage(data);
+  expect(container.textContent).toContain('0 of 1 checklist responses complete');
+  await click('Find incomplete response');
+  expect(document.activeElement.id).toBe('qa-check-CUSTOM_ABC');
+  await act(async () => document.activeElement.click());
+  expect(container.textContent).toContain('1 of 1 checklist responses complete');
+  await click('Find required evidence');
+  expect(document.activeElement.type).toBe('file');
+});
+
+it('removes size writes on a cancelled Job Order',async()=>{
+  const data=detail();data.status='CANCELLED';
+  await renderPage(data,['ADMIN']);
+  expect(container.textContent).not.toContain('Save size form');
+  expect(container.querySelector('input[type=file]')).toBeNull();
+});
+
+it('keeps a failed size evidence upload available for retry with its original file and draft', async () => {
+  await renderPage();
+  await change('Inspection remarks','Retained notes');
+  vi.mocked(apiClient.post).mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({data:{}});
+  const input=container.querySelector('[aria-label="Upload evidence for size S"]');
+  const file=new File(['image'],'inspection.png',{type:'image/png'});
+  Object.defineProperty(input,'files',{value:[file]});
+  await act(async()=>input.dispatchEvent(new Event('change',{bubbles:true})));
+  expect(container.textContent).toContain('Upload failed');
+  expect(button('Save size form').disabled).toBe(true);
+  expect(button('Size M').disabled).toBe(true);
+  await click('Retry evidence');
+  await settle();
+  expect(apiClient.post).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(apiClient.post).mock.calls[1][1].get('image')).toBe(file);
+  expect(container.querySelector('[aria-label="Inspection remarks"]').value).toBe('Retained notes');
+  expect(container.querySelector('[data-transaction-dirty=true]')).not.toBeNull();
+});
+
+it('does not restore another user or unowned legacy Sample draft', async () => {
+  const foreign = {...draftFrom(form('form-s','S')), notes:'Previous operator private notes', baseVersion:1};
+  localStorage.setItem('erve:qa-form-drafts:other-user:job-1',JSON.stringify({'form-s':foreign}));
+  localStorage.setItem('erve:qa-form-drafts:job-1',JSON.stringify({'form-s':foreign}));
+  await renderPage();
+  expect(container.querySelector('[aria-label="Inspection remarks"]').value).not.toContain('Previous operator');
+  expect(localStorage.getItem('erve:qa-form-drafts:job-1')).toBeNull();
+  expect(localStorage.getItem('erve:qa-form-drafts:other-user:job-1')).toContain('Previous operator');
+  expect(localStorage.getItem('erve:qa-form-drafts:user:job-1')).not.toContain('Previous operator');
 });

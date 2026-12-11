@@ -10,9 +10,10 @@ import type {
 import { apiClient } from '../../lib/api-client.js';
 import { MobileTransactionCard } from '../../components/mobile/MobileTransactionCard.js';
 import { MobileStyleThumbnail } from '../../components/mobile/MobileStyleThumbnail.js';
+import { useMobileReadCheck } from '../../components/mobile/MobileContractRoute.js';
 
 function message(error: unknown): string {
-  if (!isAxiosError<ApiErrorResponse>(error)) return 'Tasks are temporarily unavailable.';
+  if (!isAxiosError<ApiErrorResponse>(error)) return error instanceof Error && error.message.startsWith('API ') ? error.message : 'Tasks are temporarily unavailable.';
   switch (error.response?.data?.error?.code) {
     case 'FACTORY_MAPPING_REQUIRED':
       return 'Your account is not mapped to a factory. Contact an administrator.';
@@ -28,6 +29,7 @@ function message(error: unknown): string {
 }
 
 export function FactoryTaskListPage() {
+  const checkContract = useMobileReadCheck();
   const [params, setParams] = useSearchParams();
   const section = ['production', 'prepared', 'quality'].find(
     (value) => value === params.get('section'),
@@ -55,6 +57,7 @@ export function FactoryTaskListPage() {
     queryKey: ['factory-tasks', view, historyStatus, search],
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => {
+      await checkContract(signal);
       const response = await apiClient.get<
         ApiSuccessResponse<PaginatedResponse<AssignedFactoryTaskSummary>>
       >('/job-orders/assigned-tasks', {
@@ -72,12 +75,21 @@ export function FactoryTaskListPage() {
                 : undefined,
         },
       });
-      return response.data.data;
+      const result = response.data.data;
+      if (result.items.some(item =>
+        (view === 'history' ? !['CLOSED', 'CANCELLED'].includes(item.status) : ['CLOSED', 'CANCELLED'].includes(item.status)) ||
+        (view === 'confirmation' && item.status !== 'SENT_TO_FACTORY') ||
+        (view === 'history' && historyStatus && item.status !== historyStatus)))
+        throw new Error('API compatibility error. The server did not apply the selected task scope.');
+      return result;
     },
     getNextPageParam: (last) =>
       last.pageInfo.hasMore ? (last.pageInfo.nextCursor ?? undefined) : undefined,
   });
-  const items = tasks.data?.pages.flatMap((page) => page.items) ?? [];
+  const fatal = tasks.isError && (isAxiosError(tasks.error)
+    ? [401, 403].includes(tasks.error.response?.status ?? 0)
+    : tasks.error instanceof Error && tasks.error.message.startsWith('API '));
+  const items = fatal ? [] : tasks.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <main className="min-h-full space-y-4 bg-background px-4 py-5">
       <header>

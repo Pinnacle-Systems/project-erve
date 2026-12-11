@@ -1,13 +1,16 @@
 /** @vitest-environment jsdom */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QualityExecutionView } from '@erve/types';
 import { apiClient } from '../../lib/api-client.js';
+import { FocusedTransactionLayout } from '../../shell/FocusedTransactionLayout.js';
 import { QualityExecutionPage } from './QualityExecutionPage.js';
 
+const auth = vi.hoisted(() => ({ roles: ['QA_USER'] }));
+vi.mock('../../auth/AuthContext.js', () => ({ useAuth: () => ({ user: auth }) }));
 let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
@@ -18,6 +21,7 @@ beforeEach(() => {
     configurable: true,
     value: vi.fn(),
   });
+  auth.roles = ['QA_USER'];
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -51,6 +55,7 @@ const view: QualityExecutionView = {
     preparedQuantity: 60,
     inspectedQuantity: 20,
     remainingQuantity: 40,
+    availableForNewFinalBatch: 15,
     complete: false,
     reconciliationConflict: false,
     state: 'IN_PROGRESS',
@@ -166,10 +171,10 @@ describe('mobile Quality execution workflow', () => {
     expect(back?.textContent).toContain('Job Order JO-2026-000001');
     expect(back?.getAttribute('href')).toBe('/job-orders/j1');
     expect(container.textContent).toContain(
-      'Prepared 60 · Previously inspected 20 · This inspection 25 · Remaining after this batch 15',
+      'Prepared 60 · This inspection 25',
     );
     expect(container.textContent).toContain('final-evidence.jpg');
-    expect(container.textContent).toContain('15 units remain after this batch.');
+    expect(container.textContent).toContain('Remaining to resolve 40 · Available for a new batch 15');
     expect(container.querySelector('[data-quality-field-grid="true"]')?.className).toContain(
       'grid-cols-1',
     );
@@ -339,4 +344,167 @@ describe('mobile Quality execution history navigation (ISS-050/048)', () => {
     expect(container.textContent).not.toContain('Loading selected batch');
     expect(post).not.toHaveBeenCalled();
   });
+});
+
+async function openExecution(data: QualityExecutionView) {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  cache.setQueryData(['quality-execution', data.id], data);
+  vi.spyOn(apiClient, 'get').mockImplementation(async (url) => ({
+    data: { data: url === '/job-orders/j1' ? { id: 'j1' } : data },
+  }));
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={cache}>
+        <MemoryRouter initialEntries={['/quality-executions/e1']}>
+          <Routes>
+            <Route path="/quality-executions/:executionId" element={<QualityExecutionPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  );
+  return cache;
+}
+it('opens the persisted PP Sample session/form from an execution deep link', async () => {
+  await openExecution({
+    ...view,
+    ppSample: {
+      sessionId: 'old',
+      formId: 'size',
+      selectedSizeId: 'm',
+      sizeCode: 'M',
+      sizeLabel: 'Medium',
+      sampleQuantity: 2,
+      decision: 'FAIL',
+    },
+  });
+  expect([...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toContain(
+    '/qa/j1?sessionId=old&formId=size',
+  );
+});
+it('omits generic draft mutations for a Merchandiser', async () => {
+  auth.roles = ['MERCHANDISER'];
+  await openExecution(view);
+  expect(container.textContent).not.toContain('Save draft');
+  expect(container.querySelector('input[type=file]')).toBeNull();
+});
+it('retains configured responses during stale refresh and requires explicit recovery', async () => {
+  const current = {
+    ...view,
+    sections: [
+      {
+        id: 'meeting',
+        sequence: 1,
+        title: 'Meeting',
+        components: [
+          {
+            id: 'notes',
+            sequence: 1,
+            type: 'COMMENTS',
+            title: 'Follow-up',
+            config: { required: true },
+          },
+        ],
+      },
+    ],
+  };
+  await openExecution(current);
+  expect(container.querySelector('details summary')?.textContent).toContain('Meeting');
+  expect(container.textContent).toContain('0 of 1 required');
+  const input = container.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      input,
+      'Local note',
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(container.textContent).toContain('1 of 1 required');
+  expect(container.querySelector('[data-transaction-dirty=true]')).not.toBeNull();
+  const request = vi
+    .spyOn(apiClient, 'request')
+    .mockRejectedValue({
+      isAxiosError: true,
+      response: { data: { error: { code: 'STALE_VERSION' } } },
+    });
+  vi.mocked(apiClient.get).mockResolvedValue({
+    data: {
+      data: {
+        ...current,
+        version: 4,
+        responses: {
+          ...current.responses,
+          comments: [{ componentId: 'notes', value: 'Server note' }],
+        },
+      },
+    },
+  });
+  const save = Array.from(container.querySelectorAll('button')).find(
+    (b) => b.textContent === 'Save draft',
+  )!;
+  await act(async () => {
+    save.click();
+    save.click();
+  });
+  await vi.waitFor(() => expect(container.textContent).toContain('version 4'));
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(input.value).toBe('Local note');
+  expect(save.disabled).toBe(true);
+  const recover = Array.from(container.querySelectorAll('button')).find((b) =>
+    b.textContent?.includes('Use saved version'),
+  )!;
+  await act(async () => recover.click());
+  expect(input.value).toBe('Server note');
+});
+
+it('revokes a cached execution view on permission denial after refresh', async () => {
+  const cache = await openExecution(view);
+  vi.mocked(apiClient.get).mockRejectedValue({ isAxiosError: true, response: { status: 403 } });
+  await act(async () => {
+    await cache.refetchQueries({ queryKey: ['quality-execution', 'e1'] });
+  });
+  await vi.waitFor(() => expect(container.textContent).toContain('Unable to load inspection'));
+  expect(container.textContent).not.toContain('final-evidence.jpg');
+});
+
+it('opens authorized evidence from a read-only execution', async () => {
+  auth.roles = ['MERCHANDISER'];
+  await openExecution(view);
+  const button = container.querySelector<HTMLButtonElement>(
+    '[aria-label="View final-evidence.jpg"]',
+  );
+  expect(button).not.toBeNull();
+  await act(async () => button!.click());
+  await vi.waitFor(() =>
+    expect(apiClient.get).toHaveBeenCalledWith(
+      '/quality-executions/attachments/attachment-1/content',
+      expect.objectContaining({ responseType: 'blob' }),
+    ),
+  );
+  expect(document.querySelector('[role=dialog]')).not.toBeNull();
+  expect(container.querySelector('input[type=file]')).toBeNull();
+});
+
+it('leaves a cancelled batch without prompting about its persisted cancellation reason', async () => {
+  const data:QualityExecutionView={...view,version:1,finalBatch:{id:'unused',batchNumber:2,physicalQuantity:25,disposition:'DRAFT',allocations:[],attempts:[],release:null}};
+  vi.spyOn(apiClient,'get').mockImplementation(async url=>({data:{data:url==='/job-orders/j1'?{id:'j1'}:data}}));
+  vi.spyOn(apiClient,'post').mockResolvedValue({data:{data:{...data.finalBatch,disposition:'CANCELLED'}}});
+  const router=createMemoryRouter([{path:'/quality-executions/:executionId',element:<FocusedTransactionLayout><QualityExecutionPage/></FocusedTransactionLayout>},{path:'/job-orders/:id',element:<p>Returned to Job Order</p>}],{initialEntries:['/quality-executions/e1']});
+  const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  cache.setQueryData(['quality-execution','e1'],data);
+  await act(async()=>root.render(<QueryClientProvider client={cache}><RouterProvider router={router}/></QueryClientProvider>));
+  const label=[...container.querySelectorAll('label')].find(l=>l.textContent==='Cancellation reason')!;
+  const field=document.getElementById(label.htmlFor) as HTMLInputElement;
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,'No longer needed');field.dispatchEvent(new Event('input',{bubbles:true}));});
+  const cancel=[...container.querySelectorAll('button')].find(b=>b.textContent==='Cancel unused batch')!;
+  await act(async()=>cancel.click());
+  await vi.waitFor(()=>expect(container.textContent).toContain('Returned to Job Order'));
+  expect(document.body.textContent).not.toContain('Leave this transaction?');
+});
+
+it('locks a draft execution when its parent Job Order has been cancelled',async()=>{
+  const cache=await openExecution(view);
+  await act(async()=>{cache.setQueryData(['job-order','j1'],{id:'j1',status:'CANCELLED'})});
+  await vi.waitFor(()=>expect(container.textContent).not.toContain('Save draft'));
+  expect(container.querySelector('input[type=file]')).toBeNull();
 });

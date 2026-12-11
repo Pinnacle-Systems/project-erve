@@ -17,6 +17,7 @@ import {
   logoutSession,
   refreshAccessToken,
 } from '../lib/api-client.js';
+import { queryClient } from '../lib/query-client.js';
 import { BiometricError, nativeBiometric } from './secure-session.js';
 import {
   TrustedDeviceError,
@@ -80,9 +81,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [biometricOfferMigration, setBiometricOfferMigration] = useState(false);
   const [biometricLock, setBiometricLock] = useState<BiometricLock | null>(null);
   const [autoPromptBiometric, setAutoPromptBiometric] = useState(true);
+  const authenticatedUserId = useRef<string | null>(null);
   // Set once a v0.2.0 biometric unlock was passed, so a server rejection right after it can be
   // explained and a successful restore offers the upgrade.
   const restoredViaLegacyRef = useRef(false);
+
+  const setAuthenticatedUser = useCallback((nextUser: AuthUser | null) => {
+    if (!nextUser || authenticatedUserId.current !== nextUser.id) {
+      // Clearing the query cache also cancels its in-flight reads. Pending writes remain
+      // visible to the OTA update guard through the separate mutation cache.
+      queryClient.getQueryCache().clear();
+    }
+    authenticatedUserId.current = nextUser?.id ?? null;
+    setUser(nextUser);
+  }, []);
+
+  const beginSignOut = useCallback(() => {
+    setAuthenticatedUser(null);
+    setStatus('loading');
+  }, [setAuthenticatedUser]);
 
   /**
    * Back to the sign-in screens after the session ended (logout, rejected or expired session):
@@ -90,17 +107,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * session is gone; the registration is untouched.
    */
   const settleSignedOut = useCallback(async () => {
+    beginSignOut();
     let enabled = false;
     try {
       enabled = (await nativeBiometric.status()).enabled;
     } catch {
       // Treated as not registered: the password form always works.
     }
-    setUser(null);
     setBiometricOfferPending(false);
     setBiometricLock(enabled ? 'device' : null);
     setStatus(enabled ? 'locked' : 'unauthenticated');
-  }, []);
+  }, [beginSignOut]);
 
   // Restores the session from a sessionStorage-scoped access token only.
   // No token means no prior session in this WebView session — start
@@ -120,7 +137,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         if (biometric.legacy || (biometric.enabled && biometric.locked)) {
           clearStoredToken();
-          setUser(null);
+          setAuthenticatedUser(null);
           setBiometricLock(biometric.legacy ? 'legacy' : 'device');
           setStatus('locked');
           return;
@@ -137,7 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        setUser(me.data.data);
+        setAuthenticatedUser(me.data.data);
         if (restoredViaLegacyRef.current) {
           // A v0.2.0 session was carried over: offer the upgrade (the user decides).
           setBiometricOfferMigration(true);
@@ -161,7 +178,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             (error.response?.status === 401 || error.response?.status === 403))
         ) {
           clearStoredToken();
-          setUser(null);
+          setAuthenticatedUser(null);
           if (restoredViaLegacyRef.current) {
             // The server refused the v0.2.0 session behind the fingerprint (expired, revoked,
             // user inactive). The native layer has already dropped that credential.
@@ -181,7 +198,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [restoreAttempt]);
+  }, [restoreAttempt, setAuthenticatedUser]);
 
   useEffect(() => {
     const handleAuthExpired = () => {
@@ -217,7 +234,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       login: (accessToken, nextUser) => {
         setStoredToken(accessToken);
-        setUser(nextUser);
+        setAuthenticatedUser(nextUser);
         setLoginNotice(null);
         void nativeBiometric.acknowledgeInvalidation();
         setBiometricOfferPending(true);
@@ -228,6 +245,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // An explicit logout ends the session only. The phone's biometric registration stays, so
         // the screen that follows offers biometric sign-in (without opening the prompt itself).
         setAutoPromptBiometric(false);
+        beginSignOut();
         try {
           await logoutSession();
         } finally {
@@ -270,7 +288,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           const session = await signInWithTrustedDevice(registration.deviceId);
           setStoredToken(session.accessToken);
-          setUser(session.user);
+          setAuthenticatedUser(session.user);
           setLoginNotice(null);
           // Signed in by biometrics: no enrolment offer, and the next logout/launch behaves the same.
           setBiometricOfferPending(false);
@@ -302,6 +320,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       biometricOfferMigration,
       biometricLock,
       autoPromptBiometric,
+      beginSignOut,
+      setAuthenticatedUser,
       settleSignedOut,
     ],
   );

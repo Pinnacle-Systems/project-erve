@@ -34,7 +34,7 @@ describe('QualityExecutionPageShell parent navigation', () => {
     expect(link.getAttribute('aria-label')).toBe('Back to Job Order JO-2026-000001');
     expect(link.textContent).toContain('Job Order JO-2026-000001');
     expect(link.querySelector('[aria-hidden="true"]')?.textContent).toBe('←');
-    expect(link.className).toContain('min-h-10');
+    expect(link.className).toContain('min-h-11');
     expect(link.className).toContain('hover:underline');
     expect(link.className).toContain('focus-visible:outline');
     expect(link.querySelector('.truncate')).not.toBeNull();

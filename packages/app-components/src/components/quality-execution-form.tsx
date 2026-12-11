@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { qualityIdentityItems, qualityPresentationSections } from '../quality-presentation.js';
 import {
   Button,
@@ -42,6 +42,19 @@ import {
 } from './quality-execution-shell.js';
 import { QualityProductionContext } from './quality-production-context.js';
 
+import { requiredControls, type RequiredControl } from './quality-execution-form-progress.js';
+
+function focusControl(item: Pick<RequiredControl, 'componentId' | 'fieldKey' | 'rowIndex'>) {
+  const control = document.getElementById(
+    controlId(item.componentId, item.fieldKey, item.rowIndex),
+  );
+  const section = control?.closest('details');
+  if (section) section.open = true;
+  const target = control?.matches('[role=radiogroup]') ? control.querySelector('input') : control;
+  target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  target?.focus();
+}
+type EvidenceRequest = { name: string; run: () => Promise<void> };
 type ConfigRow = Record<string, unknown>;
 const rows = (value: unknown): ConfigRow[] => (Array.isArray(value) ? (value as ConfigRow[]) : []);
 const text = (value: unknown) => String(value ?? '');
@@ -79,29 +92,22 @@ const errorClass =
 
 export interface QualityExecutionFormProps {
   execution: QualityExecutionView;
-  onSave(payload: QualityExecutionPayload): Promise<void>;
-  onFinalize(payload: QualityExecutionPayload): Promise<void>;
+  mobile?: boolean;
+  stale?: boolean;
+  onRecover?(): Promise<QualityExecutionView | undefined>;
+  onSave(payload: QualityExecutionPayload): Promise<QualityExecutionView | void>;
+  onFinalize(payload: QualityExecutionPayload): Promise<QualityExecutionView | void>;
   onUpload?(componentId: string, requirementKey: string, file: File): Promise<void>;
   onRemoveAttachment?(attachmentId: string): Promise<void>;
   onViewAttachment?(attachmentId: string, fileName: string): void;
-  onCancelBatch?(reason: string): Promise<void>;
-  onStartReinspection?(): Promise<void>;
+  onCancelBatch?(reason: string): Promise<void | (() => void)>;
+  onStartReinspection?(): Promise<void | (() => void)>;
   onPermanentlyReject?(reason: string): Promise<void>;
+  availableBySize?: NonNullable<QualityExecutionView['coverage']>['availableBySize'];
   busy?: boolean;
   error?: string;
   validationErrors?: QualityExecutionValidationError[];
-  /**
-   * UXAUTH-006: whether the current caller may mutate this execution at all
-   * (independent of the execution.status DRAFT/FINALIZED lifecycle gate
-   * already enforced below). Defaults to true so existing callers (mobile,
-   * and every pre-existing web/unit test) that don't pass this prop keep
-   * their current behavior unchanged — only the web QualityExecutionPage
-   * passes an explicit role-derived value. When false, every mutation
-   * control (Save/Finalize/Cancel/Reinspect/Permanently reject, evidence
-   * add/remove, and every repeating-row Add/Remove) is omitted and each
-   * component renders its read-only presentation, exactly as it already does
-   * for a FINALIZED execution.
-   */
+  /** A read-only caller sees persisted fields and evidence without mutation controls. */
   canMutate?: boolean;
   leadingVisual?: ReactNode;
   /** Web routine QA identity; opt-in keeps existing mobile consumers unchanged. */
@@ -143,12 +149,90 @@ export interface QualityExecutionFormProps {
 }
 
 export function QualityExecutionForm(props: QualityExecutionFormProps) {
-  const { execution, busy, error } = props;
+  const { execution, error, mobile } = props;
   const canMutate = props.canMutate ?? true;
+  const sizeAvailability = props.availableBySize ?? execution.coverage?.availableBySize;
+  const cancellable = !mobile || (execution.finalBatch?.disposition === 'DRAFT' && !execution.finalBatch.release
+    && execution.attemptNumber === 1 && execution.version === 1 && execution.finalBatch.attempts.length <= 1);
   // Read-only roles see the same clean read-only presentation a FINALIZED
   // execution already gets — never an editable-looking, greyed-out draft.
-  const readOnlyView = execution.status === 'FINALIZED' || !canMutate;
-  const [draft, setDraft] = useState<QualityExecutionPayload>(execution.responses);
+  const readOnlyView = execution.status === 'FINALIZED' || (mobile && execution.status === 'CANCELLED') || !canMutate;
+  const [localDraft, setDraft] = useState<QualityExecutionPayload>(execution.responses);
+  const draft = mobile && !canMutate ? execution.responses : localDraft;
+  const [baseline, setBaseline] = useState(execution.responses);
+  const [baseVersion, setBaseVersion] = useState(execution.version);
+  const [working, setWorking] = useState(false);
+  const writeLock = useRef(false);
+  const [evidenceRequest, setEvidenceRequest] = useState<EvidenceRequest | null>(null);
+  const [evidenceFailed, setEvidenceFailed] = useState(false);
+  const [writeError, setWriteError] = useState('');
+  const stale = mobile && canMutate && Boolean(props.stale || baseVersion !== execution.version);
+  const busy = props.busy || (mobile && (working || Boolean(evidenceRequest) || stale));
+  const run = async (operation: () => Promise<void>, onError?: (e: unknown) => void) => {
+    if (writeLock.current) return;
+    writeLock.current = true;
+    setWorking(true);
+    setWriteError('');
+    try {
+      await operation();
+    } catch (e) {
+      if (onError) onError(e);
+      else setWriteError(e instanceof Error ? e.message : 'The write could not be confirmed.');
+    } finally {
+      writeLock.current = false;
+      setWorking(false);
+    }
+  };
+  const evidenceWrite = (request: EvidenceRequest) => {
+    if (!mobile) {
+      void request.run();
+      return;
+    }
+    if (writeLock.current || props.busy || stale || !canMutate || execution.status !== 'DRAFT')
+      return;
+    void run(
+      async () => {
+        setEvidenceRequest(request);
+        setEvidenceFailed(false);
+        await request.run();
+        setEvidenceRequest(null);
+      },
+      () => setEvidenceFailed(true),
+    );
+  };
+  const submit = (finalizing: boolean) => {
+    if (busy) return;
+    const payload = { ...draft, expectedVersion: mobile ? baseVersion : execution.version };
+    if (!mobile) {
+      void (finalizing ? props.onFinalize(payload) : props.onSave(payload));
+      return;
+    }
+    void run(async () => {
+      const saved = await (finalizing ? props.onFinalize(payload) : props.onSave(payload));
+      const persisted = saved?.responses ?? draft;
+      setBaseline(persisted);
+      if (saved) {
+        setDraft(current => current === draft ? persisted : current);
+        setBaseVersion(saved.version);
+      }
+    });
+  };
+  // Navigate only after React has committed the saved reason and released the
+  // write guard. Other unsaved responses still go through the route blocker.
+  const afterBatch = useRef<void | (() => void)>(undefined);
+  useEffect(() => {
+    if (working || props.busy || !afterBatch.current) return;
+    const navigate = afterBatch.current;
+    afterBatch.current = undefined;
+    navigate();
+  }, [working, props.busy]);
+  const batchWrite = (action: () => Promise<void | (() => void)> | undefined, persistReason = true) => {
+    if (!mobile) { void action(); return; }
+    if(!busy) void run(async () => {
+      afterBatch.current = await action();
+      if (persistReason) setBatchReason('');
+    });
+  };
   const [actionRowKeys, setActionRowKeys] = useState(() =>
     execution.responses.actions.map(() => nextRowKey()),
   );
@@ -162,11 +246,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
     setVisibleErrors(next);
     const first = next[0];
     if (!first) return;
-    const target = document.getElementById(
-      controlId(first.componentId, first.fieldKey, first.rowIndex),
-    );
-    target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-    target?.focus();
+    focusControl(first);
   }, [props.validationErrors]);
   const fieldError = (componentId: string, fieldKey: string, rowIndex?: number) =>
     visibleErrors.find((item) => errorMatches(item, componentId, fieldKey, rowIndex));
@@ -180,13 +260,6 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
     setVisibleErrors((current) =>
       current.filter((item) => !errorMatches(item, componentId, fieldKey, rowIndex)),
     );
-  };
-  const focusError = (item: QualityExecutionValidationError) => {
-    const target = document.getElementById(
-      controlId(item.componentId, item.fieldKey, item.rowIndex),
-    );
-    target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-    target?.focus();
   };
   const set = <K extends keyof QualityExecutionPayload>(
     key: K,
@@ -202,7 +275,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
   const calculatedOutcomeValue = hasOutcomeComponent
     ? calculateQualityExecutionOutcome(draft)
     : undefined;
-  const finalize = () => void props.onFinalize({ ...draft, expectedVersion: execution.version });
+  const finalize = () => submit(true);
   const requestFinalize = () => {
     if (hasOutcomeComponent && calculatedOutcomeValue) {
       setConfirmFinalizeOpen(true);
@@ -210,6 +283,18 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
     }
     finalize();
   };
+  const required = mobile ? requiredControls(execution, draft) : [];
+  const missing = required.filter((control) => !control.complete);
+  const recover = () =>
+    void run(async () => {
+      const saved = await props.onRecover?.();
+      if (!saved) return;
+      setDraft(saved.responses);
+      setBaseline(saved.responses);
+      setBaseVersion(saved.version);
+      setActionRowKeys(saved.responses.actions.map(() => nextRowKey()));
+      setVisibleErrors([]);
+    });
   const priorInspectedQuantity =
     execution.coverage?.batches
       .filter((batch) => batch.status === 'FINALIZED' && batch.batchNumber < execution.batchNumber)
@@ -249,15 +334,25 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
   return (
     <form
       className="space-y-4"
+      data-transaction-dirty={
+        mobile
+          ? Boolean(
+              (canMutate && JSON.stringify(baseline) !== JSON.stringify(draft)) ||
+              batchReason ||
+              evidenceRequest ||
+              working,
+            )
+          : undefined
+      }
       onKeyDown={createEnterToNextHandler()}
       onSubmit={(event) => event.preventDefault()}
     >
       <QualityExecutionHeader
-        compact={props.compactIdentity}
+        compact={props.compactIdentity || mobile}
         leadingVisual={props.leadingVisual}
         title={displayActivityName(execution.activityName)}
         identity={
-          props.compactIdentity ? (
+          props.compactIdentity || mobile ? (
             <>
               <span>{execution.jobOrderNumber}</span>
               {execution.primaryStyle.consistent ? (
@@ -280,7 +375,13 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
         attemptNumber={execution.attemptNumber}
         status={execution.status}
         context={
-          execution.coverage ? (
+          mobile && execution.coverage ? (
+            <div aria-label="Final inspection batch summary">
+              <p>Prepared {execution.coverage.preparedQuantityAuthoritative ? execution.coverage.preparedQuantity : 'unavailable'} · This inspection {execution.inspectedQuantity ?? 'unrecorded'}</p>
+              <p>Remaining to resolve {execution.coverage.remainingQuantity ?? 'unavailable'} · Available for a new batch {execution.coverage.availableForNewFinalBatch ?? 'unavailable'}</p>
+              {execution.coverage.reconciliationConflict && <p role="alert">Reconciliation conflict. Review prepared and committed quantities.</p>}
+            </div>
+          ) : execution.coverage ? (
             <p aria-label="Final inspection batch summary">
               Prepared{' '}
               {execution.coverage.preparedQuantityAuthoritative
@@ -293,6 +394,63 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
           ) : undefined
         }
       />
+      {mobile && required.length > 0 && (
+        <div className="space-y-2 rounded-card border border-border bg-surface p-3">
+          <p role="status">
+            {required.length - missing.length} of {required.length} required fields complete
+          </p>
+          <progress
+            className="w-full accent-primary"
+            aria-label="Required fields"
+            max={required.length}
+            value={required.length - missing.length}
+          />
+          {missing[0] && !readOnlyView && (
+            <Button type="button" variant="secondary" onClick={() => focusControl(missing[0]!)}>
+              Find {missing[0].label}
+            </Button>
+          )}
+        </div>
+      )}
+      {stale && (
+        <section role="alert" className="space-y-2 rounded-card border border-border p-3">
+          <p>
+            Your draft uses version {baseVersion}. The last loaded saved version is version{' '}
+            {execution.version}.
+          </p>
+          <details>
+            <summary>Compare saved responses</summary>
+            <pre className="whitespace-pre-wrap break-words text-xs">
+              {JSON.stringify(execution.responses, null, 2)}
+            </pre>
+          </details>
+          <Button type="button" disabled={working} onClick={recover}>
+            Use saved version and discard local response edits
+          </Button>
+        </section>
+      )}
+      {mobile && evidenceRequest && (
+        <div role="status" className="space-y-2 rounded-card border border-border p-3">
+          <p>
+            {evidenceFailed ? 'Evidence request failed' : 'Updating evidence'} ·{' '}
+            {evidenceRequest.name}
+          </p>
+          {evidenceFailed && (
+            <>
+              <Button
+                type="button"
+                disabled={working || stale || !canMutate || execution.status !== 'DRAFT'}
+                onClick={() => evidenceWrite(evidenceRequest)}
+              >
+                Retry evidence
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setEvidenceRequest(null)}>
+                Discard pending request
+              </Button>
+            </>
+          )}
+        </div>
+      )}
       {!execution.finalBatch && sortedAttemptHistory.length > 1 ? (
         <QualityExecutionSection
           title="Inspection attempts"
@@ -300,6 +458,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
         >
           <SelectField
             id="quality-history-attempt-select"
+            disabled={Boolean(mobile && (working || evidenceRequest))}
             label="Inspection attempt"
             aria-label="Select an inspection attempt to view"
             value={execution.id}
@@ -310,7 +469,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
             {sortedAttemptHistory.map((attempt) => (
               <SelectItem key={attempt.id} value={attempt.id}>
                 {`Attempt ${attempt.attemptNumber}${attempt.attemptNumber === latestHistoryAttemptNumber ? ' (Latest)' : ''} — ${
-                  attempt.status === 'DRAFT' ? 'In progress' : attempt.outcome ?? 'Finalized'
+                  attempt.status === 'DRAFT' ? 'In progress' : (attempt.outcome ?? 'Finalized')
                 }`}
               </SelectItem>
             ))}
@@ -328,6 +487,10 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
           title={`Physical Final batch ${execution.finalBatch.batchNumber}`}
           description="The size allocation belongs to this physical batch and stays unchanged across every inspection attempt."
         >
+          {mobile && sizeAvailability?.length ? <ul className="space-y-1 text-sm" aria-label="Final availability by size">
+            {sizeAvailability.map(size=><li key={size.jobOrderLineSizeId}><strong>{size.sizeLabel}</strong> · {size.preparedQuantity} prepared · {size.allocatedQuantity} committed · {size.availableQuantity} available</li>)}
+          </ul>:null}
+          {mobile && execution.finalBatch.terminalReason && <p>Disposition reason: {execution.finalBatch.terminalReason}</p>}
           {execution.coverage && execution.coverage.batches.length > 1 ? (
             <div className="mb-4 space-y-2">
               <SelectField
@@ -335,7 +498,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
                 label="Physical batch"
                 aria-label="Select a physical Final Inspection batch to view"
                 value={execution.finalBatch.id}
-                disabled={props.batchSwitchPending}
+                disabled={props.batchSwitchPending || Boolean(mobile && (working || evidenceRequest))}
                 onValueChange={(value) => {
                   if (value !== execution.finalBatch!.id) props.onSelectBatch?.(value);
                 }}
@@ -348,7 +511,9 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
                       0,
                     );
                     const outcomeLabel =
-                      batch.status === 'DRAFT' ? 'In progress' : batch.outcome ?? titleCase(batch.disposition ?? 'DRAFT');
+                      batch.status === 'DRAFT'
+                        ? 'In progress'
+                        : (batch.outcome ?? titleCase(batch.disposition ?? 'DRAFT'));
                     return (
                       <SelectItem key={batch.id} value={batch.id}>
                         {`Batch ${batch.batchNumber}${batch.batchNumber === latestBatchNumber ? ' (Latest)' : ''} — ${outcomeLabel}`}
@@ -399,7 +564,9 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
                         {isCurrent ? ' — Currently viewing' : ''}
                       </span>
                       <span className="font-medium">
-                        {attempt.status === 'FINALIZED' ? attempt.outcome : titleCase(attempt.status)}
+                        {attempt.status === 'FINALIZED'
+                          ? attempt.outcome
+                          : titleCase(attempt.status)}
                       </span>
                     </div>
                     {attempt.status === 'FINALIZED' &&
@@ -421,6 +588,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
                       <button
                         type="button"
                         className="w-full rounded-md border border-border bg-surface-raised px-3 py-2 text-left text-sm hover:bg-surface-muted"
+                        disabled={Boolean(mobile && (working || evidenceRequest))}
                         onClick={() => props.onSelectAttempt?.(attempt.id)}
                       >
                         {body}
@@ -446,6 +614,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
         .map((section) => (
           <QualityExecutionSection
             key={section.id}
+            collapsible={mobile}
             title={section.title}
             description={section.description}
             data-sequence={section.sequence}
@@ -727,8 +896,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
                                   remarks: string | null;
                                 }>,
                               ) => {
-                                const nextName =
-                                  patch.attendeeName ?? current?.attendeeName ?? '';
+                                const nextName = patch.attendeeName ?? current?.attendeeName ?? '';
                                 const nextRemarks =
                                   patch.remarks !== undefined
                                     ? patch.remarks
@@ -1550,7 +1718,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
                               })}
                             </QualityFieldGrid>
                           )}
-                          {execution.coverage ? (
+                          {!mobile && execution.coverage ? (
                             <div className="space-y-3 border-t border-border-subtle pt-4">
                               <QualityReadOnlyGrid columns={2} className="lg:grid-cols-4">
                                 <QualityReadOnlyValue
@@ -1811,7 +1979,9 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
                                   id={controlId(component.id, 'rejectionReason')}
                                   label="Rejection / Defect Reason"
                                   required
-                                  errorMessage={fieldError(component.id, 'rejectionReason')?.message}
+                                  errorMessage={
+                                    fieldError(component.id, 'rejectionReason')?.message
+                                  }
                                   value={draft.outcome?.rejectionReason ?? ''}
                                   onChange={(event) => {
                                     clearFieldError(
@@ -1869,6 +2039,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
                                     <input
                                       id={controlId(component.id, requirementKey)}
                                       type="file"
+                                      disabled={mobile && busy}
                                       accept="image/jpeg,image/png,image/webp"
                                       required={required && requirementAttachments.length === 0}
                                       aria-label={`Select ${requirementLabel}`}
@@ -1883,7 +2054,12 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
                                         const file = event.target.files?.[0];
                                         if (file) {
                                           clearFieldError(component.id, requirementKey);
-                                          void props.onUpload?.(component.id, requirementKey, file);
+                                          if (mobile) event.target.value = '';
+                                          evidenceWrite({
+                                            name: file.name,
+                                            run: () =>
+                                              props.onUpload!(component.id, requirementKey, file),
+                                          });
                                         }
                                       }}
                                     />
@@ -1930,21 +2106,31 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
                                             variant="secondary"
                                             density="compact"
                                             aria-label={`View ${item.fileName}`}
-                                            onClick={() => props.onViewAttachment?.(item.id, item.fileName)}
+                                            onClick={() =>
+                                              props.onViewAttachment?.(item.id, item.fileName)
+                                            }
                                           >
                                             View
                                           </Button>
                                         ) : null}
-                                        {execution.status === 'DRAFT' && canMutate && props.onRemoveAttachment ? (
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          density="compact"
-                                          aria-label={`Remove ${item.fileName}`}
-                                          onClick={() => void props.onRemoveAttachment?.(item.id)}
-                                        >
-                                          Remove
-                                        </Button>
+                                        {execution.status === 'DRAFT' &&
+                                        canMutate &&
+                                        props.onRemoveAttachment ? (
+                                          <Button
+                                            type="button"
+                                            variant="ghost"
+                                            density="compact"
+                                            aria-label={`Remove ${item.fileName}`}
+                                            disabled={mobile && busy}
+                                            onClick={() =>
+                                              evidenceWrite({
+                                                name: item.fileName,
+                                                run: () => props.onRemoveAttachment!(item.id),
+                                              })
+                                            }
+                                          >
+                                            Remove
+                                          </Button>
                                         ) : null}
                                       </div>
                                     </li>
@@ -1975,7 +2161,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
                 <button
                   type="button"
                   className="text-left underline"
-                  onClick={() => focusError(item)}
+                  onClick={() => focusControl(item)}
                 >
                   {item.sectionTitle} → {item.componentTitle}
                   {item.rowIndex === undefined ? '' : ` ${item.rowIndex + 1}`} → {item.fieldLabel}
@@ -1984,28 +2170,24 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
             ))}
           </ul>
         </div>
-      ) : error ? (
+      ) : error || writeError ? (
         <p role="alert" className="rounded-md bg-danger-subtle p-3 text-sm text-danger">
-          {error}
+          {error || writeError}
         </p>
       ) : null}
       {execution.status === 'DRAFT' && canMutate && (
         <div className="space-y-3">
-          {execution.finalBatch && props.onCancelBatch ? (
+          {execution.finalBatch && props.onCancelBatch && (cancellable || batchReason) ? (
             <TextField
               label="Cancellation reason"
               value={batchReason}
+              disabled={busy}
               width="full"
               onChange={(event) => setBatchReason(event.target.value)}
             />
           ) : null}
           <QualityExecutionActions>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => void props.onSave({ ...draft, expectedVersion: execution.version })}
-            >
+            <Button type="button" variant="secondary" disabled={busy} onClick={() => submit(false)}>
               Save draft
             </Button>
             <Button type="button" variant="default" disabled={busy} onClick={requestFinalize}>
@@ -2015,8 +2197,8 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
               <Button
                 type="button"
                 variant="ghost"
-                disabled={busy || !batchReason.trim()}
-                onClick={() => void props.onCancelBatch?.(batchReason.trim())}
+                disabled={busy || !batchReason.trim() || !cancellable}
+                onClick={() => batchWrite(() => props.onCancelBatch?.(batchReason.trim()))}
               >
                 Cancel unused batch
               </Button>
@@ -2036,6 +2218,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
           <TextField
             label="Permanent rejection reason"
             value={batchReason}
+              disabled={busy}
             width="full"
             onChange={(event) => setBatchReason(event.target.value)}
           />
@@ -2044,7 +2227,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
               type="button"
               variant="default"
               disabled={busy}
-              onClick={() => void props.onStartReinspection?.()}
+              onClick={() => batchWrite(() => props.onStartReinspection?.(), false)}
             >
               Start reinspection
             </Button>
@@ -2052,7 +2235,7 @@ export function QualityExecutionForm(props: QualityExecutionFormProps) {
               type="button"
               variant="secondary"
               disabled={busy || !batchReason.trim()}
-              onClick={() => void props.onPermanentlyReject?.(batchReason.trim())}
+              onClick={() => batchWrite(() => props.onPermanentlyReject?.(batchReason.trim()))}
             >
               Mark permanently rejected
             </Button>

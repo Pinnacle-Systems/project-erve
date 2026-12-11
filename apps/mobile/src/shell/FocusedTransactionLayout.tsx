@@ -13,7 +13,8 @@ export function FocusedTransactionLayout({ children }: { children: ReactNode }) 
   );
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      currentLocation.pathname !== nextLocation.pathname &&
+      (currentLocation.pathname !== nextLocation.pathname ||
+        currentLocation.search !== nextLocation.search) &&
       (Boolean(tracker.current?.blockingReason()) || inFlightWrites.count() > 0),
   );
   useEffect(() => {

@@ -53,16 +53,16 @@ describe('compact authorized home', () => {
   it('offers server-searchable QA activities and reinspection', async () => {
     const { links } = await render(['QA_USER']);
     expect(links.map((l) => l.href)).toEqual([
-      '/qa?search=PP%20Sample',
-      '/qa?search=SIZE%20SET%20%2F%20PRE-PRODUCTION%20REPORT',
-      '/qa?search=Inline',
-      '/qa?search=Final',
+      '/qa?formCode=SAMPLE',
+      '/qa?formCode=PPM',
+      '/qa?formCode=INLINE',
+      '/qa?formCode=FINAL',
       '/factory-rework',
     ]);
   });
   it('keeps Merchandisers out of forbidden QA discovery', async () => {
     const { links } = await render(['MERCHANDISER']);
-    expect(links.every((l) => l.href?.startsWith('/job-orders'))).toBe(true);
+    expect(links.map((l) => l.href)).toEqual(['/job-orders', '/qa']);
     expect(apiClient.get).not.toHaveBeenCalled();
   });
   it('uses a supported delayed filter for administrator exceptions', async () => {

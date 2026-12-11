@@ -7,16 +7,31 @@ import { FocusedTransactionLayout } from './FocusedTransactionLayout.js';
 import { inFlightWrites } from '../ota/inflight-writes.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-function Form() {
+function Form({ to = '/other' }: { to?: string }) {
   const navigate = useNavigate();
   return (
     <FocusedTransactionLayout>
       <input aria-label="Quantity" />
-      <button onClick={() => navigate('/other')}>Open inspection</button>
+      <button onClick={() => navigate(to)}>Open inspection</button>
     </FocusedTransactionLayout>
   );
 }
 describe('focused route protection', () => {
+  it('protects Sample session query navigation while an evidence write is pending', async () => {
+    const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
+    const router=createMemoryRouter([{path:'/edit',element:<Form to="/edit?sessionId=two"/>}],{initialEntries:['/edit?sessionId=one']});
+    let token:number|undefined;
+    try {
+      await act(async()=>root.render(<RouterProvider router={router}/>));
+      act(()=>{token=inFlightWrites.begin();});
+      await act(async()=>host.querySelector('button')!.click());
+      expect(router.state.location.search).toBe('?sessionId=one');
+      expect(document.body.textContent).toContain('Wait for the save or evidence upload');
+    } finally {
+      if(token!==undefined)act(()=>inFlightWrites.end(token!));
+      act(()=>root.unmount());router.dispose();host.remove();
+    }
+  });
   it('guards programmatic switches and history Back; Stay preserves the input', async () => {
     const host = document.createElement('div');
     document.body.append(host);

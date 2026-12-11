@@ -2002,3 +2002,112 @@ describe('Final Inspection mandatory rejection reason on FAIL', () => {
     });
   });
 });
+
+it('retains a failed mobile evidence request for retry and guards other writes', async () => {
+  const upload = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('Connection lost'))
+    .mockResolvedValueOnce(undefined);
+  const save = vi.fn();
+  act(() =>
+    root.render(
+      <QualityExecutionForm
+        mobile
+        execution={execution()}
+        onSave={save}
+        onFinalize={vi.fn()}
+        onUpload={upload}
+      />,
+    ),
+  );
+  const input = container.querySelector<HTMLInputElement>('input[type=file]')!;
+  const file = new File(['photo'], 'proof.png', { type: 'image/png' });
+  Object.defineProperty(input, 'files', { value: [file] });
+  await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+  expect(container.textContent).toContain('proof.png');
+  expect(button('Finalize').disabled).toBe(true);
+  expect(container.querySelector('[data-transaction-dirty=true]')).not.toBeNull();
+  await act(async () => button('Retry evidence').click());
+  expect(upload.mock.calls[1]).toEqual(upload.mock.calls[0]);
+  expect(button('Finalize').disabled).toBe(false);
+  expect(container.querySelector('[data-transaction-dirty=true]')).toBeNull();
+});
+
+it('marks saved mobile responses clean while preserving a separate unsaved batch reason', async () => {
+  const item = finalExecution();
+  item.version=1;
+  item.finalBatch = {
+    id: 'batch',
+    batchNumber: 2,
+    disposition: 'DRAFT',
+    physicalQuantity: 25,
+    allocations: [],
+    attempts: [],
+    release: null,
+  };
+  const save = vi.fn().mockImplementation(async responses=>({...item,version:2,responses}));
+  act(() =>
+    root.render(
+      <QualityExecutionForm
+        mobile
+        execution={item}
+        onSave={save}
+        onFinalize={vi.fn()}
+        onCancelBatch={vi.fn()}
+      />,
+    ),
+  );
+  const cancellation = Array.from(container.querySelectorAll('label')).find(
+    (l) => l.textContent === 'Cancellation reason',
+  )!;
+  const field = document.getElementById(cancellation.htmlFor) as HTMLInputElement;
+  const comments=container.querySelector<HTMLTextAreaElement>('#quality-comment-value')!;
+  act(()=>setTextareaValue(comments,'Draft notes'));
+  act(() => setInputValue(field, 'Wrong allocation'));
+  await act(async () => button('Save draft').click());
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({expectedVersion:1,comments:[{componentId:'comment',value:'Draft notes'}]}));
+  expect(comments.value).toBe('Draft notes');
+  expect(field.value).toBe('Wrong allocation');
+  expect(container.querySelector('[data-transaction-dirty=true]')).not.toBeNull();
+  act(() => setInputValue(field, ''));
+  expect(container.querySelector('[data-transaction-dirty=true]')).toBeNull();
+});
+
+it('uses reported available and committed quantities for a physical Final batch', () => {
+  const item=finalExecution();
+  item.coverage={...item.coverage!,availableForNewFinalBatch:3,availableBySize:[{jobOrderLineSizeId:'m',sizeCode:'M',sizeLabel:'Medium',preparedQuantity:40,allocatedQuantity:37,availableQuantity:3}], reconciliationConflict:true};
+  item.finalBatch={id:'batch',batchNumber:2,disposition:'DRAFT',physicalQuantity:25,allocations:[],attempts:[],release:null};
+  act(()=>root.render(<QualityExecutionForm mobile execution={item} onSave={vi.fn()} onFinalize={vi.fn()} onCancelBatch={vi.fn()}/>));
+  const coverage=container.querySelector('[aria-label="Final availability by size"]');
+  expect(coverage?.textContent).toContain('Medium');
+  expect(coverage?.textContent).toContain('37 committed');
+  expect(coverage?.textContent).toContain('3 available');
+  expect(container.textContent).toContain('Reconciliation conflict');
+  expect(button('Cancel unused batch')?.disabled).toBe(true);
+});
+it('opens the collapsed PPM sign-off section to the first missing configured signature', () => {
+  act(()=>root.render(<QualityExecutionForm mobile execution={ppmExecution()} onSave={vi.fn()} onFinalize={vi.fn()}/>));
+  expect(container.textContent).toContain('4 of 6 required');
+  const control=container.querySelector<HTMLInputElement>('#quality-signatures-qaManager')!;
+  control.closest('details')!.open=false;
+  act(()=>button('Find QA Manager').click());
+  expect(control.closest('details')!.open).toBe(true);
+  expect(document.activeElement).toBe(control);
+});
+
+it('locks a batch reason until the submitted cancellation settles', async () => {
+  const item=finalExecution();item.status='DRAFT';item.version=1;item.attemptNumber=1;
+  item.finalBatch={id:'batch',batchNumber:2,disposition:'DRAFT',physicalQuantity:25,allocations:[],attempts:[],release:null};
+  let resolve!:()=>void;
+  const cancel=vi.fn(()=>new Promise<void>(done=>{resolve=done;}));
+  act(()=>root.render(<QualityExecutionForm mobile execution={item} onSave={vi.fn()} onFinalize={vi.fn()} onCancelBatch={cancel}/>));
+  const label=[...container.querySelectorAll('label')].find(label=>label.textContent==='Cancellation reason')!;
+  const field=document.getElementById(label.htmlFor) as HTMLInputElement;
+  act(()=>setInputValue(field,'Incorrect allocation'));
+  await act(async()=>button('Cancel unused batch').click());
+  expect(field.disabled).toBe(true);
+  expect(cancel).toHaveBeenCalledWith('Incorrect allocation');
+  await act(async()=>resolve());
+  expect(field.disabled).toBe(false);
+  expect(field.value).toBe('');
+});

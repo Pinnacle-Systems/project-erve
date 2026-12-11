@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import type {
@@ -96,12 +96,12 @@ function requestKey(action: string, version: number) {
 function apiMessage(error: unknown) {
   if (!isAxiosError<ApiErrorResponse>(error))
     return 'The request did not complete. You can safely retry.';
-  const code = error.response?.data.error.code;
+  const code = error.response?.data?.error?.code;
   if (code === 'STALE_VERSION' || code === 'CONFLICT')
     return 'This size inspection changed on another device.';
   if (code === 'UNAUTHORIZED') return 'Your session expired. Sign in again.';
   if (code === 'FORBIDDEN') return 'Your QA permission changed.';
-  return error.response?.data.error.message ?? 'The request did not complete.';
+  return error.response?.data?.error?.message ?? 'The request did not complete.';
 }
 export function validateDraft(
   draft: QaFormDraft,
@@ -181,21 +181,62 @@ function formPayload(
 }
 
 export function QaInspectionPage() {
-  const { id = '' } = useParams();
   const { user } = useAuth();
-  const queryClient = useQueryClient();
-  const storageKey = `erve:qa-form-drafts:${id}`;
-  const [drafts, setDrafts] = useState<Record<string, QaFormDraft>>(() => {
+  const { id = '' } = useParams();
+  const [params] = useSearchParams();
+  return (
+    <Inspection
+      key={JSON.stringify([user?.id, id, params.get('sessionId'), params.get('formId')])}
+      id={id}
+      sessionId={params.get('sessionId')}
+      formId={params.get('formId')}
+    />
+  );
+}
+function Inspection({
+  id,
+  sessionId,
+  formId,
+}: {
+  id: string;
+  sessionId: string | null;
+  formId: string | null;
+}) {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const hasQaRole = Boolean(user?.roles.some((role) => role === 'QA_USER' || role === 'ADMIN'));
+  const writing = useRef(false);
+  const [pendingWrite, setPendingWrite] = useState(false);
+  const [failedRequest, setFailedRequest] = useState<SubmitMutationVariables | null>(null);
+  const [upload, setUpload] = useState<{ file: File; failed: boolean } | null>(null);
+  const run = async (operation: () => Promise<void>) => {
+    if (writing.current) return;
+    writing.current = true;
+    setPendingWrite(true);
     try {
-      return JSON.parse(localStorage.getItem(storageKey) ?? '{}');
-    } catch {
-      return {};
+      await operation();
+    } finally {
+      writing.current = false;
+      setPendingWrite(false);
     }
-  });
+  };
+  const queryClient = useQueryClient();
+  const storageKey = `erve:qa-form-drafts:${user?.id}:${id}`;
+  const [drafts, setDrafts] = useState<Record<string, QaFormDraft & { baseVersion?: number }>>(
+    () => {
+      try {
+        // Old drafts have no owner identity and cannot safely be attributed after sign-in.
+        localStorage.removeItem(`erve:qa-form-drafts:${id}`);
+        return user?.id ? JSON.parse(localStorage.getItem(storageKey) ?? '{}') : {};
+      } catch {
+        return {};
+      }
+    },
+  );
   const [selectedId, setSelectedId] = useState('');
   const [errors, setErrors] = useState<Errors>({});
   const [serverIssues, setServerIssues] = useState<string[]>([]);
-  const [stale, setStale] = useState(false);
+  const [staleForm, setStaleForm] = useState<string | null>(null);
   const [pendingFinalize, setPendingFinalize] = useState<SubmitMutationVariables | null>(null);
   // Read-only history evidence viewing state — deliberately separate from
   // `selectedId`/`drafts` above so opening a historical cycle's evidence
@@ -212,15 +253,25 @@ export function QaInspectionPage() {
         .data,
   });
   const detail = query.data;
+  const activeJob = detail?.status !== 'CANCELLED';
+  const canOperate = hasQaRole && activeJob;
   const editableSession = detail?.sessions.find((session) =>
     session.forms.some((form) => form.status === 'DRAFT' || form.status === 'REOPENED'),
   );
-  const displayedSession = editableSession ?? detail?.sessions.at(-1);
+  const displayedSession =
+    sessionId !== null
+      ? detail?.sessions.find((session) => session.id === sessionId)
+      : formId
+        ? detail?.sessions.find((session) => session.forms.some((form) => form.id === formId))
+        : (editableSession ?? detail?.sessions.at(-1));
   const forms = displayedSession?.forms ?? [];
-  const selected = forms.find((form) => form.id === selectedId) ?? forms[0];
+  const selected =
+    formId !== null
+      ? forms.find((form) => form.id === formId)
+      : (forms.find((form) => form.id === selectedId) ?? forms[0]);
   useEffect(() => {
-    localStorage.setItem(storageKey, JSON.stringify(drafts));
-  }, [drafts, storageKey]);
+    try { if (user?.id) localStorage.setItem(storageKey, JSON.stringify(drafts)); } catch { /* Storage may be unavailable; keep the in-memory draft. */ }
+  }, [drafts, storageKey, user?.id]);
   const updateDetail = (data: QaInspectionDetail, formId?: string) => {
     queryClient.setQueryData(['qa-detail', id], data);
     void queryClient.invalidateQueries({ queryKey: ['qa-queue'] });
@@ -231,26 +282,36 @@ export function QaInspectionPage() {
         return next;
       });
     setErrors({});
-    setStale(false);
+    setStaleForm(null);
+    setFailedRequest(null);
   };
   const mutate = useMutation({
-    mutationFn: async ({ url, method, body, key }: SubmitMutationVariables) =>
-      (
-        await apiClient.request<ApiSuccessResponse<QaInspectionDetail>>({
-          url,
-          method,
-          data: body,
-          headers: { 'Idempotency-Key': key },
-        })
-      ).data.data,
+    mutationFn: async ({ url, method, body, key }: SubmitMutationVariables) => {
+      const headers = { 'Idempotency-Key': key };
+      const response = url.endsWith('/inspections')
+        ? await apiClient.post<ApiSuccessResponse<QaInspectionDetail>>(url, body, { headers })
+        : await apiClient.request<ApiSuccessResponse<QaInspectionDetail>>({
+            url,
+            method,
+            data: body,
+            headers,
+          });
+      return response.data.data;
+    },
     onSuccess: (data, variables) => {
       setPendingFinalize(null);
       updateDetail(data, variables.url.split('/forms/')[1]?.split('/')[0]);
     },
-    onError: (error) => {
+    onError: (error, request) => {
       setPendingFinalize(null);
-      const api = isAxiosError<ApiErrorResponse>(error) ? error.response?.data.error : undefined;
-      setStale(api?.code === 'STALE_VERSION' || api?.code === 'CONFLICT');
+      const api = isAxiosError<ApiErrorResponse>(error) ? error.response?.data?.error : undefined;
+      if (api?.code === 'STALE_VERSION' || api?.code === 'CONFLICT') {
+        setStaleForm(selected?.id ?? null);
+        void query.refetch();
+      }
+      setFailedRequest(
+        !isAxiosError(error) || !error.response || error.response.status >= 500 ? request : null,
+      );
       const issues =
         (
           api?.details as
@@ -294,49 +355,87 @@ export function QaInspectionPage() {
       setServerIssues(other);
     },
   });
-  const start = useMutation({
-    mutationFn: async () =>
-      (
-        await apiClient.post<ApiSuccessResponse<QaInspectionDetail>>(
-          `/qa/job-orders/${id}/inspections`,
-          {
-            expectedVersion: detail!.version,
-            sourceReworkTaskIds: detail!.reworkTasks
-              .filter((task) => task.status === 'READY_FOR_REINSPECTION')
-              .map((task) => task.id),
-          },
-          { headers: { 'Idempotency-Key': requestKey('start', detail!.version) } },
-        )
-      ).data.data,
-    onSuccess: updateDetail,
-  });
+  const send = (variables: SubmitMutationVariables) =>
+    void run(async () => {
+      const reopening = variables.url.endsWith('/reopen');
+      if (!activeJob) return;
+      if (reopening ? !user?.roles.some(role=>role==='ADMIN' || role==='MERCHANDISER') : !canOperate) return;
+      try {
+        await mutate.mutateAsync(variables);
+      } catch {
+        /* The mutation renders its error and preserves the exact request. */
+      }
+    });
   if (query.isLoading)
     return (
       <main className="p-5" role="status">
         Loading inspection…
       </main>
     );
-  if (!detail || query.isError)
+  if (
+    !detail ||
+    (isAxiosError(query.error) && [401, 403, 404].includes(query.error.response?.status ?? 0))
+  )
     return (
       <main className="p-5" role="alert">
         <p>{apiMessage(query.error)}</p>
         <button onClick={() => void query.refetch()}>Reload</button>
       </main>
     );
-  const draft = selected ? (drafts[selected.id] ?? draftFrom(selected)) : blank();
+  if ((sessionId !== null || formId !== null) && (!displayedSession || !selected))
+    return <main role="alert">The requested inspection cycle or size form is unavailable.</main>;
+  const stored = canOperate && selected ? drafts[selected.id] : undefined;
+  const baseline = selected ? draftFrom(selected) : blank();
+  const ppSample = displayedSession?.processFlowPpSample ?? null;
+  const editableDraft = canOperate && stored ? stored : baseline;
+  const draft = ppSample
+    ? { ...editableDraft, sampleQuantity: String(ppSample.sampleQuantity) }
+    : editableDraft;
+  const baseVersion = stored ? stored.baseVersion : selected?.version;
+  const stale = Boolean(
+    selected && (staleForm === selected.id || (stored && baseVersion !== selected.version)),
+  );
+  const hasEdits = (form: QaSizeInspectionFormView) => {
+    const saved = drafts[form.id];
+    return (
+      saved &&
+      JSON.stringify({ ...saved, baseVersion: undefined }) !== JSON.stringify(draftFrom(form))
+    );
+  };
+  const dirty = canOperate && detail.sessions.some((session) => session.forms.some(hasEdits));
+  const blocked = pendingWrite || Boolean(upload || failedRequest);
+  const uploadEvidence = (file: File) =>
+    void run(async () => {
+      if (!selected || !displayedSession || !canOperate || stale) return;
+      setUpload({ file, failed: false });
+      const body = new FormData();
+      body.append('image', file);
+      body.append('inspectionLineId', selected.id);
+      try {
+        await apiClient.post(`/qa/inspections/${displayedSession.id}/evidence`, body);
+        setUpload(null);
+        await query.refetch();
+      } catch {
+        setUpload({ file, failed: true });
+      }
+    });
   const line =
     selected &&
     detail.lines.find((item) => item.jobOrderLineSizeId === selected.jobOrderLineSizeId);
   const rework =
     selected && detail.reworkTasks.find((task) => task.id === selected.sourceReworkTaskId);
-  const ppSample = displayedSession?.processFlowPpSample ?? null;
   const capacity =
     ppSample?.sampleQuantity ?? rework?.assignedQuantity ?? line?.availableToInspect ?? 0;
   const evidence = selected
     ? (displayedSession?.evidence.filter((item) => item.inspectionLineId === selected.id) ?? [])
     : [];
   const checklistItems = qaChecklistItems(selected?.checklist ?? []);
-  const readonly = !editableSession || selected?.status === 'FINALIZED';
+  const choices = qaChecklistChoices(Boolean(ppSample));
+  const incompleteItems = checklistItems.filter(
+    (item) => !choices.some((choice) => choice.value === draft.checklist[item.code]?.status),
+  );
+  const readonly =
+    !canOperate || displayedSession?.id !== editableSession?.id || selected?.status === 'FINALIZED';
   // DEMO-005: the PP Sample result is calculated from the checklist, never
   // chosen manually — any explicit No fails it, N/A and Yes never do.
   const calculatedPpSampleDecision = ppSample
@@ -345,9 +444,20 @@ export function QaInspectionPage() {
       )
     : null;
   const change = (patch: Partial<QaFormDraft>) =>
-    selected && setDrafts((all) => ({ ...all, [selected.id]: { ...draft, ...patch } }));
+    selected &&
+    !readonly &&
+    !blocked &&
+    !writing.current &&
+    !stale &&
+    setDrafts((all) => {
+      const updated = { ...draft, ...patch, baseVersion: selected.version };
+      const next = { ...all, [selected.id]: updated };
+      if (JSON.stringify({ ...updated, baseVersion: undefined }) === JSON.stringify(baseline))
+        delete next[selected.id];
+      return next;
+    });
   const submit = (finalizing: boolean) => {
-    if (!selected || !editableSession) return;
+    if (!selected || !editableSession || readonly || blocked || writing.current || stale) return;
     const next = validateDraft(
       draft,
       capacity,
@@ -367,17 +477,26 @@ export function QaInspectionPage() {
         : formPayload(draft, selected.version, Boolean(ppSample), checklistItems),
       key: requestKey(finalizing ? 'finalize' : 'save', selected.version),
     };
-    if (finalizing && ppSample) {
+    if (finalizing && ppSample && !hasEdits(selected)) {
       setPendingFinalize(variables);
       return;
     }
-    mutate.mutate(variables);
+    if (finalizing && hasEdits(selected)) {
+      setErrors({ form: 'Save the size form before finalizing your changes.' });
+      return;
+    }
+    send(variables);
   };
   const canReopen = Boolean(
+    !ppSample &&
+    activeJob && detail.status !== 'QA_APPROVED' &&
     user?.roles.some((role) => role === 'ADMIN' || role === 'MERCHANDISER'),
   );
   const content = (
-    <div className="space-y-5">
+    <div
+      className="space-y-5"
+      data-transaction-dirty={Boolean(dirty || upload || pendingWrite || failedRequest)}
+    >
       {!ppSample ? <Link to="/qa">← QA queue</Link> : null}
       {ppSample && displayedSession ? (
         <QualityExecutionHeader
@@ -396,24 +515,94 @@ export function QaInspectionPage() {
           </p>
         </section>
       )}
-      {(mutate.isError || start.isError) && (
+      {mutate.isError && (
         <section role="alert" className="rounded border border-danger/40 p-3">
-          <p>{apiMessage(mutate.error ?? start.error)}</p>
-          {stale && (
-            <button onClick={() => void query.refetch()}>Reload latest size inspection</button>
-          )}
+          <p>{apiMessage(mutate.error)}</p>
         </section>
       )}
-      {!editableSession && canStartQaInspection(detail.status) && (
-        <button
-          className="min-h-12 w-full rounded-lg bg-primary text-primary-foreground"
-          onClick={() => start.mutate(undefined)}
-        >
-          {qaInspectionAction(detail.status) === 'REINSPECTION'
-            ? 'Start reinspection'
-            : 'Start inspection'}
-        </button>
+      {query.isRefetchError && (
+        <p role="alert">
+          Refresh failed. Your input is retained.{' '}
+          <button onClick={() => void query.refetch()}>Retry refresh</button>
+        </p>
       )}
+      {stale && selected && (
+        <section role="alert">
+          <p>
+            This size inspection changed. Saved version {selected.version}. Your local edits are
+            retained.
+          </p>
+          {stored && (
+            <details>
+              <summary>Compare saved size form</summary>
+              <pre className="whitespace-pre-wrap break-words">
+                {JSON.stringify(baseline, null, 2)}
+              </pre>
+            </details>
+          )}
+          <button
+            disabled={pendingWrite}
+            onClick={() =>
+              void run(async () => {
+                const refreshed = await query.refetch();
+                if (refreshed.isError) return;
+                setDrafts((all) => {
+                  const next = { ...all };
+                  delete next[selected.id];
+                  return next;
+                });
+                setStaleForm(null);
+                setErrors({});
+                mutate.reset();
+              })
+            }
+          >
+            {stored
+              ? 'Discard local edits and reload latest size inspection'
+              : 'Reload latest size inspection'}
+          </button>
+        </section>
+      )}
+      {activeJob && failedRequest && (canOperate || (failedRequest.url.endsWith('/reopen') && canReopen)) && (
+        <section role="alert">
+          The write could not be confirmed.
+          <button disabled={pendingWrite} onClick={() => send(failedRequest)}>
+            Retry exact request
+          </button>
+          <button disabled={pendingWrite} onClick={() => setFailedRequest(null)}>
+            Return to draft
+          </button>
+        </section>
+      )}
+      {sessionId === null &&
+        formId === null &&
+        !ppSample &&
+        !editableSession &&
+        canOperate &&
+        canStartQaInspection(detail.status) && (
+          <button
+            className="min-h-12 w-full rounded-lg bg-primary text-primary-foreground"
+            disabled={blocked}
+            onClick={() => {
+              const request = {
+                url: `/qa/job-orders/${id}/inspections`,
+                method: 'post' as const,
+                body: {
+                  expectedVersion: detail.version,
+                  sourceReworkTaskIds: detail.reworkTasks
+                    .filter((t) => t.status === 'READY_FOR_REINSPECTION')
+                    .map((t) => t.id),
+                },
+                key: requestKey('start', detail.version),
+              };
+              send(request);
+            }}
+          >
+            {qaInspectionAction(detail.status) === 'REINSPECTION'
+              ? 'Start reinspection'
+              : 'Start inspection'}
+          </button>
+        )}
       {displayedSession && selected && (
         <>
           <section className="rounded-xl border border-border bg-surface p-4">
@@ -426,6 +615,7 @@ export function QaInspectionPage() {
                 {forms.map((form) => (
                   <button
                     key={form.id}
+                    disabled={blocked || Boolean(formId)}
                     aria-pressed={form.id === selected.id}
                     onClick={() => {
                       setSelectedId(form.id);
@@ -443,27 +633,58 @@ export function QaInspectionPage() {
           </section>
           <QualityExecutionSection
             title={`Size ${selected.sizeLabel} · ${selected.status}`}
-            description={`${selected.styleNumber} · prepared ${selected.preparedQuantity} · inspectable ${capacity}`}
+            description={
+              ppSample
+                ? `${selected.styleNumber} · ${selected.styleName} · ${detail.factory.name}`
+                : `${selected.styleNumber} · prepared ${selected.preparedQuantity} · inspectable ${capacity}`
+            }
           >
             <label>
               Sample quantity
               <input
                 className={qualityExecutionControlClass}
                 aria-label="Sample quantity"
-                disabled={readonly || Boolean(ppSample)}
+                disabled={readonly || blocked || stale || Boolean(ppSample)}
                 type="text"
                 inputMode="numeric"
-                value={draft.sampleQuantity}
+                value={ppSample?.sampleQuantity ?? draft.sampleQuantity}
                 onChange={(event) => change({ sampleQuantity: event.target.value })}
               />
             </label>
             {errors.sampleQuantity && <p role="alert">{errors.sampleQuantity}</p>}
-            <section>
-              <h3>Checklist ({checklistItems.length} items)</h3>
+            <details open>
+              <summary className="cursor-pointer py-2 font-semibold">
+                Checklist ({checklistItems.length} items)
+              </summary>
+              <p role="status">
+                {checklistItems.length - incompleteItems.length} of {checklistItems.length}{' '}
+                checklist responses complete
+              </p>
+              {!readonly && incompleteItems[0] && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    document.getElementById(`qa-check-${incompleteItems[0]!.code}`)?.focus();
+                  }}
+                >
+                  Find incomplete response
+                </Button>
+              )}
+              {!readonly && ppSample && !evidence.length && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    document.getElementById('size-form-evidence')?.focus();
+                  }}
+                >
+                  Find required evidence
+                </Button>
+              )}
               <QualityChecklist supplementaryHeading="Remarks">
                 {checklistItems.map((item) => {
                   const check = draft.checklist[item.code] ?? { status: '', remarks: '' };
-                  const choices = qaChecklistChoices(Boolean(ppSample));
                   return (
                     <QualityChecklistRow
                       key={item.code}
@@ -478,6 +699,7 @@ export function QaInspectionPage() {
                           />
                         ) : (
                           <QualityChoiceGroup
+                            disabled={blocked || stale}
                             id={`qa-check-${item.code}`}
                             label={`${item.label} response`}
                             choices={choices}
@@ -521,14 +743,14 @@ export function QaInspectionPage() {
                   );
                 })}
               </QualityChecklist>
-            </section>
+            </details>
             {errors.checklist && <p role="alert">{errors.checklist}</p>}
             <label>
               Inspection remarks
               <textarea
                 className={qualityExecutionTextAreaClass}
                 aria-label="Inspection remarks"
-                disabled={readonly}
+                disabled={readonly || blocked || stale}
                 value={draft.remarks}
                 onChange={(event) => change({ remarks: event.target.value })}
               />
@@ -542,7 +764,7 @@ export function QaInspectionPage() {
                     <input
                       className={qualityExecutionControlClass}
                       aria-label={`${selected.sizeLabel} ${field}`}
-                      disabled={readonly}
+                      disabled={readonly || blocked || stale}
                       inputMode="numeric"
                       value={draft[field]}
                       onChange={(event) =>
@@ -554,12 +776,12 @@ export function QaInspectionPage() {
                 {errors.quantities && <p role="alert">{errors.quantities}</p>}
               </section>
             )}
-            <section>
-              <h3>Defect information</h3>
+            <details open>
+              <summary className="cursor-pointer py-2 font-semibold">Defect information</summary>
               <select
                 className={qualityExecutionControlClass}
                 aria-label="Defect category"
-                disabled={readonly}
+                disabled={readonly || blocked || stale}
                 value={draft.category}
                 onChange={(event) =>
                   change({
@@ -579,7 +801,7 @@ export function QaInspectionPage() {
                 <textarea
                   className={qualityExecutionTextAreaClass}
                   aria-label="Other defect details"
-                  disabled={readonly}
+                  disabled={readonly || blocked || stale}
                   value={draft.other}
                   onChange={(event) => change({ other: event.target.value })}
                 />
@@ -588,11 +810,11 @@ export function QaInspectionPage() {
               <textarea
                 className={qualityExecutionTextAreaClass}
                 aria-label="Defect notes"
-                disabled={readonly}
+                disabled={readonly || blocked || stale}
                 value={draft.notes}
                 onChange={(event) => change({ notes: event.target.value })}
               />
-            </section>
+            </details>
             <section>
               <h3>Evidence for size {selected.sizeLabel}</h3>
               {evidence.length ? (
@@ -605,17 +827,33 @@ export function QaInspectionPage() {
                   aria-label={`Upload evidence for size ${selected.sizeLabel}`}
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
+                  id="size-form-evidence"
                   capture="environment"
-                  onChange={async (event) => {
+                  disabled={blocked || stale}
+                  onChange={(event) => {
                     const file = event.target.files?.[0];
-                    if (!file) return;
-                    const body = new FormData();
-                    body.append('image', file);
-                    body.append('inspectionLineId', selected.id);
-                    await apiClient.post(`/qa/inspections/${editableSession!.id}/evidence`, body);
-                    await query.refetch();
+                    event.target.value = '';
+                    if (file) uploadEvidence(file);
                   }}
                 />
+              )}
+              {upload && (
+                <div role="status">
+                  {upload.failed ? 'Upload failed' : 'Uploading'} · {upload.file.name}
+                  {upload.failed && (
+                    <>
+                      <Button
+                        onClick={() => uploadEvidence(upload.file)}
+                        disabled={pendingWrite || stale}
+                      >
+                        Retry evidence
+                      </Button>
+                      <Button variant="ghost" onClick={() => setUpload(null)}>
+                        Discard pending evidence
+                      </Button>
+                    </>
+                  )}
+                </div>
               )}
               {errors.evidence && <p role="alert">{errors.evidence}</p>}
             </section>
@@ -647,21 +885,22 @@ export function QaInspectionPage() {
                   <Button
                     variant="secondary"
                     onClick={() => submit(false)}
-                    disabled={mutate.isPending}
+                    disabled={blocked || stale}
                   >
                     Save size form
                   </Button>
-                  <Button onClick={() => submit(true)} disabled={mutate.isPending}>
+                  <Button onClick={() => submit(true)} disabled={blocked || stale}>
                     Finalize size {selected.sizeLabel}
                   </Button>
                 </>
               )}
               {selected.status === 'FINALIZED' && canReopen && (
                 <Button
+                  disabled={blocked || stale}
                   onClick={() => {
                     const reason = window.prompt(`Reason for reopening size ${selected.sizeLabel}`);
                     if (reason?.trim())
-                      mutate.mutate({
+                      send({
                         url: `/qa/inspections/${displayedSession.id}/forms/${selected.id}/reopen`,
                         method: 'post',
                         body: { expectedVersion: selected.version, reason: reason.trim() },
@@ -820,13 +1059,23 @@ export function QaInspectionPage() {
         confirmLabel="Yes, finalize"
         loading={mutate.isPending}
         onConfirm={() => {
-          if (pendingFinalize) mutate.mutate(pendingFinalize);
+          if (!pendingFinalize || blocked || stale || readonly || !selected) return;
+          if (hasEdits(selected)) {
+            setPendingFinalize(null);
+            setErrors({ form: 'Save the size form before finalizing your changes.' });
+            return;
+          }
+          send(pendingFinalize);
         }}
       />
     </div>
   );
   return ppSample ? (
-    <QualityExecutionPageShell jobOrderId={detail.id} jobOrderNumber={detail.jobOrderNumber}>
+    <QualityExecutionPageShell
+      jobOrderId={detail.id}
+      jobOrderNumber={detail.jobOrderNumber}
+      onNavigateBack={() => navigate(`/job-orders/${detail.id}`)}
+    >
       {content}
     </QualityExecutionPageShell>
   ) : (

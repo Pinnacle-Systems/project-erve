@@ -9,6 +9,7 @@ export const qualityExecutionTextAreaClass = `${qualityExecutionControlClass} mi
 export interface QualityExecutionPageShellProps extends HTMLAttributes<HTMLElement> {
   jobOrderId: string;
   jobOrderNumber: string;
+  onNavigateBack?(): void;
   /** Optional page-level actions (e.g. PDF Print/Download) shown alongside the back link. */
   actions?: ReactNode;
 }
@@ -16,6 +17,7 @@ export interface QualityExecutionPageShellProps extends HTMLAttributes<HTMLEleme
 export function QualityExecutionPageShell({
   jobOrderId,
   jobOrderNumber,
+  onNavigateBack,
   actions,
   children,
   className,
@@ -34,8 +36,24 @@ export function QualityExecutionPageShell({
         >
           <a
             href={`/job-orders/${jobOrderId}`}
+            onClick={
+              onNavigateBack
+                ? (event) => {
+                    if (
+                      event.button !== 0 ||
+                      event.ctrlKey ||
+                      event.metaKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
+                      return;
+                    event.preventDefault();
+                    onNavigateBack();
+                  }
+                : undefined
+            }
             aria-label={`Back to Job Order ${jobOrderNumber}`}
-            className="inline-flex min-h-10 max-w-full items-center gap-2 rounded-control px-1 py-2 text-sm font-semibold text-foreground/80 transition hover:text-foreground hover:underline hover:underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--erp-focus-ring)]"
+            className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-control px-1 py-2 text-sm font-semibold text-foreground/80 transition hover:text-foreground hover:underline hover:underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--erp-focus-ring)]"
           >
             <span aria-hidden="true" className="shrink-0 text-base leading-none">
               ←
@@ -123,12 +141,14 @@ export function QualityExecutionHeader({
 }
 
 export interface QualityExecutionSectionProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
+  collapsible?: boolean;
   title?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
 }
 
 export function QualityExecutionSection({
+  collapsible,
   title,
   description,
   actions,
@@ -136,6 +156,22 @@ export function QualityExecutionSection({
   className,
   ...props
 }: QualityExecutionSectionProps) {
+  if (collapsible)
+    return (
+      <details
+        open
+        className={cn(
+          'min-w-0 rounded-card border border-border bg-surface p-3 shadow-card',
+          className,
+        )}
+        data-quality-execution-section="true"
+        {...props}
+      >
+        <summary className="cursor-pointer py-1 text-lg font-semibold">{title}</summary>
+        {description && <p className="mt-2 text-sm text-muted-foreground">{description}</p>}
+        <div className="mt-3 space-y-3">{children}</div>
+      </details>
+    );
   return (
     <section
       className={cn(

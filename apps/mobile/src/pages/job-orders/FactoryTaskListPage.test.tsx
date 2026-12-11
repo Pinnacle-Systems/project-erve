@@ -80,7 +80,7 @@ it('reaches record 51 through the server cursor and keeps contextual navigation'
 it('requests History on the server and does not retain active-page cards', async () => {
   vi.mocked(apiClient.get)
     .mockResolvedValueOnce(page([task(1)]))
-    .mockResolvedValue(page([task(90)]));
+    .mockResolvedValue(page([{...task(90),status:'CLOSED'}]));
   await render();
   await act(async () => button('History').click());
   await vi.waitFor(() => expect(container.textContent).toContain('JO-90'));
@@ -127,7 +127,7 @@ it('ignores an outstanding old page after switching scope', async () => {
           resolve = done;
         }),
     )
-    .mockResolvedValueOnce(page([task(90)]));
+    .mockResolvedValueOnce(page([{...task(90),status:'CLOSED'}]));
   await render();
   await act(async () => button('Load more').click());
   await act(async () => button('History').click());
@@ -135,5 +135,12 @@ it('ignores an outstanding old page after switching scope', async () => {
   await act(async () => resolve(page([task(2)])));
   expect(container.textContent).toContain('JO-90');
   expect(container.textContent).not.toContain('JO-2');
+  expect(container.textContent).not.toContain('JO-1');
+});
+
+it('rejects a server response that ignores the selected history scope', async () => {
+  vi.mocked(apiClient.get).mockResolvedValue(page([task(1)]));
+  await render('/factory-tasks?view=history');
+  await vi.waitFor(() => expect(container.textContent).toContain('API compatibility error'));
   expect(container.textContent).not.toContain('JO-1');
 });

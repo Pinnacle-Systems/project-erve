@@ -2,13 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { homeActions, secondaryNavigation, screenContext } from './mobile-navigation.js';
 
 describe('mobile navigation policy', () => {
-  it('discovers the configured PPM activity through supported activity-name search', () => {
-    const action = homeActions(['QA_USER']).find((entry) => entry.id === 'ppm')!;
-    const needle = new URL(action.to, 'http://localhost').searchParams.get('search')!;
-    const activities = ['SIZE SET / PRE-PRODUCTION REPORT', 'PP Sample'];
-    expect(activities.filter((name) => name.toLowerCase().includes(needle.toLowerCase()))).toEqual([
-      'SIZE SET / PRE-PRODUCTION REPORT',
-    ]);
+  it('uses pinned form codes for renamed quality activities', () => {
+    expect(homeActions(['QA_USER']).find(action=>action.id==='ppm')?.to).toBe('/qa?formCode=PPM');
+    expect(homeActions(['QA_USER']).find(action=>action.id==='sample')?.to).toBe('/qa?formCode=SAMPLE');
   });
   it('returns a read-only Merchandiser execution to supported Job Order discovery', () => {
     expect(screenContext('/quality-executions/read-only', ['MERCHANDISER']).back).toBe(
@@ -25,7 +21,7 @@ describe('mobile navigation policy', () => {
   it('keeps Merchandiser discovery inside authorized job orders', () => {
     const actions = homeActions(['MERCHANDISER']);
     expect(actions.map((a) => a.title)).toEqual(['Job Orders', 'Production & quality']);
-    expect(actions.every((a) => a.to.startsWith('/job-orders'))).toBe(true);
+    expect(actions.map((a) => a.to)).toEqual(['/job-orders', '/qa']);
     expect(secondaryNavigation(['MERCHANDISER'])).toEqual({
       to: '/job-orders',
       title: 'Job Orders',

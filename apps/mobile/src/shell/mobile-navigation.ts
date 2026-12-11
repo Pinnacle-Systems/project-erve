@@ -72,17 +72,17 @@ export function homeActions(roles: readonly Role[]): MobileAction[] {
     }
     if (roles.includes('QA_USER')) {
       const activities = [
-        ['sample', 'PP Sample', 'PP Sample'],
-        ['ppm', 'PPM', 'SIZE SET / PRE-PRODUCTION REPORT'],
-        ['inline', 'Inline QA', 'Inline'],
-        ['final', 'Final QA', 'Final'],
+        ['sample', 'PP Sample', 'SAMPLE'],
+        ['ppm', 'PPM', 'PPM'],
+        ['inline', 'Inline QA', 'INLINE'],
+        ['final', 'Final QA', 'FINAL'],
       ] as const;
-      for (const [id, title, search] of activities) {
+      for (const [id, title, formCode] of activities) {
         actions.push({
           id,
           title,
           detail: 'Find quality activities',
-          to: `/qa?search=${encodeURIComponent(search)}`,
+          to: `/qa?formCode=${encodeURIComponent(formCode)}`,
           icon: 'quality',
         });
       }
@@ -100,7 +100,7 @@ export function homeActions(roles: readonly Role[]): MobileAction[] {
       id: 'visibility',
       title: 'Production & quality',
       detail: 'Review Job Order details',
-      to: '/job-orders?section=quality',
+      to: '/qa',
       icon: 'quality',
     });
   }
@@ -117,6 +117,7 @@ export function secondaryNavigation(roles: readonly Role[]): { to: string; title
 
 export function screenContext(path: string, roles: readonly Role[] = []) {
   const details = [
+    ['/quality-work/', 'Quality activity', '/qa'],
     ['/factory-tasks/', 'Production task', '/factory-tasks'],
     ['/job-orders/', 'Job Order', '/job-orders'],
     ['/quality-executions/', 'Quality execution', '/qa'],
