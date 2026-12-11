@@ -96,6 +96,7 @@ async function createGraph() {
   });
   const cuttingId = createId();
   const finishingId = createId();
+  const finalActivityId = createId();
   const processFlow = await prisma.processFlow.create({
     data: {
       id: createId(),
@@ -111,7 +112,7 @@ async function createGraph() {
               { id: cuttingId, sequence: 1, name: 'Cutting', code: 'CUTTING' },
               { id: finishingId, sequence: 2, name: 'Finishing', code: 'FINISHING' },
               {
-                id: createId(),
+                id: finalActivityId,
                 sequence: 99,
                 name: 'Final Inspection',
                 code: 'FINAL',
@@ -138,8 +139,54 @@ async function createGraph() {
     otherFactoryUserToken: otherFactoryUser.token,
     style,
     size,
+    finishingId,
+    finalActivityId,
+    finalForm,
     processFlowVersionId: processFlow.versions[0]!.id,
   };
+}
+
+async function createGraphWithRenamedActivities() {
+  const graph = await createGraph();
+  const activityName = 'Fabric readiness review';
+  const inlineForm = await prisma.qualityForm.create({
+    data: {
+      id: createId(),
+      code: 'CUSTOM_FABRIC_REVIEW',
+      name: 'Fabric review checklist',
+      versions: {
+        create: {
+          id: createId(),
+          versionNumber: 1,
+          activityType: 'INSPECTION',
+          executionScope: 'JOB_ORDER',
+          status: 'PUBLISHED',
+          publishedAt: new Date(),
+        },
+      },
+    },
+    include: { versions: true },
+  });
+  const inlineActivity = await prisma.processFlowVersionStage.create({
+    data: {
+      id: createId(),
+      processFlowVersionId: graph.processFlowVersionId,
+      sequence: 7,
+      name: activityName,
+      code: 'CONFIGURED_INSPECTION',
+      activityType: 'QUALITY',
+      qualityFormVersionId: inlineForm.versions[0]!.id,
+      qualityExecutionMode: 'IN_PROCESS',
+      associatedProductionActivityId: graph.finishingId,
+      qualityAvailabilityPolicy: 'WHILE_ASSOCIATED_ACTIVITY_ACTIVE',
+      executionMultiplicity: 'SINGLE',
+    },
+  });
+  await prisma.processFlowVersionStage.update({
+    where: { id: graph.finalActivityId },
+    data: { name: activityName },
+  });
+  return { ...graph, activityName, inlineActivity, inlineForm };
 }
 
 async function createOrderSheet(
@@ -326,6 +373,84 @@ describe('GET /job-orders/quality-work (QW1 pagination)', () => {
     ).toEqual([availableId]);
   }, 60000);
 
+  it('filters exact pinned form and activity identities before cursor pagination', async () => {
+    const graph = await createGraphWithRenamedActivities();
+    const { jobOrderId: older } = await createJobOrderWithAvailableQualityWork(graph, 4);
+    const { jobOrderId: newer } = await createJobOrderWithAvailableQualityWork(graph, 4);
+    await createJobOrderWithAvailableQualityWork(graph, 4, graph.otherFactory.id);
+    const qa = await qaToken(['QA_USER']);
+    const queue = () => request(app).get('/job-orders/quality-work').set('Authorization', `Bearer ${qa.token}`);
+
+    const sharedFilters = {
+      factoryId: graph.factory.id,
+      status: 'AVAILABLE',
+      conflict: false,
+      search: graph.activityName,
+      limit: 1,
+    };
+    const filters = { ...sharedFilters, formCode: ` ${graph.finalForm.code} ` };
+    const first = await queue().query(filters).expect(200);
+    expect(first.body.data.items).toHaveLength(1);
+    expect(first.body.data.items[0]).toMatchObject({
+      jobOrderId: newer,
+      activity: {
+        processFlowVersionStageId: graph.finalActivityId,
+        name: graph.activityName,
+        qualityForm: { code: graph.finalForm.code },
+        qualityFormVersion: { id: graph.finalForm.versions[0]!.id, versionNumber: 1 },
+      },
+    });
+    expect(first.body.data.pageInfo.hasMore).toBe(true);
+    expect(first.body.data.pageInfo.nextCursor).toEqual(expect.any(String));
+
+    const second = await queue().query({ ...filters, cursor: first.body.data.pageInfo.nextCursor }).expect(200);
+    expect(second.body.data.items).toHaveLength(1);
+    expect(second.body.data.items[0]).toMatchObject({
+      jobOrderId: older,
+      activity: { processFlowVersionStageId: graph.finalActivityId },
+    });
+    expect(second.body.data.pageInfo).toEqual({ limit: 1, hasMore: false, nextCursor: null });
+
+    const activityFilters = { ...sharedFilters, activityId: graph.inlineActivity.id };
+    const byActivity = await queue().query(activityFilters).expect(200);
+    expect(byActivity.body.data.items).toHaveLength(1);
+    expect(byActivity.body.data.items[0]).toMatchObject({
+      jobOrderId: newer,
+      activity: {
+        processFlowVersionStageId: graph.inlineActivity.id,
+        name: graph.activityName,
+        qualityForm: { code: 'CUSTOM_FABRIC_REVIEW' },
+      },
+    });
+    expect(byActivity.body.data.pageInfo.hasMore).toBe(true);
+    const nextByActivity = await queue()
+      .query({ ...activityFilters, cursor: byActivity.body.data.pageInfo.nextCursor })
+      .expect(200);
+    expect(nextByActivity.body.data.items).toHaveLength(1);
+    expect(nextByActivity.body.data.items[0]).toMatchObject({
+      jobOrderId: older,
+      activity: { processFlowVersionStageId: graph.inlineActivity.id },
+    });
+    expect(nextByActivity.body.data.pageInfo).toEqual({ limit: 1, hasMore: false, nextCursor: null });
+    const matchingIdentity = await queue().query({ ...filters, activityId: graph.finalActivityId }).expect(200);
+    expect(matchingIdentity.body.data.items).toEqual(first.body.data.items);
+    for (const noMatch of [
+      { ...filters, activityId: graph.inlineActivity.id },
+      { ...filters, formCode: 'FINAL' },
+      { ...filters, formCode: graph.finalForm.code.toLowerCase() },
+      { ...filters, formCode: graph.activityName },
+      { ...filters, activityId: graph.activityName },
+      { ...filters, status: 'IN_PROGRESS' },
+      { ...filters, conflict: true },
+      { ...filters, search: 'unmatched name' },
+    ]) {
+      const response = await queue().query(noMatch).expect(200);
+      expect(response.body.data).toEqual({ items: [], pageInfo: { limit: 1, hasMore: false, nextCursor: null } });
+    }
+    await queue().query({ formCode: '  ' }).expect(400);
+    await queue().query({ activityId: '  ' }).expect(400);
+  }, 60000);
+
   it('rejects a non-QA-operations role', async () => {
     const graph = await createGraph();
     await request(app)
@@ -341,6 +466,161 @@ describe('GET /job-orders/quality-work (QW1 pagination)', () => {
       .query({ cursor: 'not-a-real-cursor' })
       .set('Authorization', `Bearer ${qa.token}`)
       .expect(400);
+  });
+});
+
+describe('mobile quality read contracts', () => {
+  it('projects only the resolved primary Style and its authorized primary image', async () => {
+    const graph = await createGraph();
+    const { jobOrderId } = await createJobOrderWithAvailableQualityWork(graph, 4);
+    async function insertImage(fileName: string, isPrimary: boolean, sortOrder: number) {
+      return prisma.styleImage.create({
+        data: {
+          id: createId(),
+          style: { connect: { id: graph.style.id } },
+          isPrimary,
+          sortOrder,
+          file: {
+            create: {
+              id: createId(),
+              fileName,
+              mimeType: 'image/jpeg',
+              sizeBytes: 16,
+              storageKey: `quality-work/${createId()}.jpg`,
+            },
+          },
+        },
+      });
+    }
+    const gallery = await insertImage('gallery.jpg', false, 0);
+    const primary = await insertImage('primary.jpg', true, 1);
+    const qa = await qaToken(['QA_USER']);
+    const queue = await request(app).get('/job-orders/quality-work').set('Authorization', `Bearer ${qa.token}`).expect(200);
+    expect(queue.body.data.items).toHaveLength(1);
+    const item = queue.body.data.items[0];
+    expect(item).toMatchObject({
+      jobOrderId,
+      primaryStyle: {
+        consistent: true,
+        style: {
+          id: graph.style.id,
+          styleNumber: graph.style.styleNumber,
+          styleName: graph.style.styleName,
+          primaryImage: { id: primary.id, styleId: graph.style.id, fileName: 'primary.jpg' },
+        },
+      },
+    });
+    expect(JSON.stringify(item)).not.toContain(gallery.id);
+    expect(JSON.stringify(item)).not.toContain('storageKey');
+    expect(item).not.toHaveProperty('lines');
+  });
+
+  it('allows Merchandiser discovery of authorized Job Orders while preserving queue role restrictions', async () => {
+    const graph = await createGraphWithRenamedActivities();
+    const { jobOrderId } = await createJobOrderWithAvailableQualityWork(graph, 4, graph.otherFactory.id);
+    await createJobOrderWithAvailableQualityWork(graph, 4);
+    const merch = await createTestUserAndToken({ email: 'quality-visibility-merch@test.local', password: 'pass', roles: ['MERCHANDISER'] });
+    const qa = await qaToken(['QA_USER']);
+    const management = await createTestUserAndToken({ email: 'quality-visibility-management@test.local', password: 'pass', roles: ['SENIOR_MANAGEMENT'] });
+    const visibility = (token: string) => request(app).get('/job-orders/quality-visibility').set('Authorization', `Bearer ${token}`);
+    const filter = { formCode: 'CUSTOM_FABRIC_REVIEW', factoryId: graph.otherFactory.id, activityId: graph.inlineActivity.id };
+
+    await request(app).get(`/job-orders/${jobOrderId}`).set('Authorization', `Bearer ${merch.token}`).expect(200);
+    const authorized = await visibility(merch.token).query(filter).expect(200);
+    expect(authorized.body.data.items).toHaveLength(1);
+    expect(authorized.body.data.items[0]).toMatchObject({ jobOrderId, activity: { processFlowVersionStageId: graph.inlineActivity.id } });
+    for (const token of [graph.admin.token, qa.token]) {
+      expect((await visibility(token).query(filter).expect(200)).body.data).toEqual(authorized.body.data);
+    }
+    await visibility(graph.factoryUserToken).query(filter).expect(403);
+    await visibility(management.token).query(filter).expect(403);
+    await request(app).get('/job-orders/quality-visibility').expect(401);
+    await request(app).get('/job-orders/quality-work').set('Authorization', `Bearer ${merch.token}`).expect(403);
+    await request(app).get('/job-orders/quality-work/summary').set('Authorization', `Bearer ${merch.token}`).expect(403);
+    expect(await prisma.qualityActivityExecution.count()).toBe(0);
+  }, 60000);
+
+  it('keeps start, draft update, finalization, retry, batch and reinspection restricted to QA operations', async () => {
+    const graph = await createGraphWithRenamedActivities();
+    const { jobOrderId } = await createJobOrderWithAvailableQualityWork(graph, 4);
+    const merch = await createTestUserAndToken({ email: 'quality-visibility-mutation@test.local', password: 'pass', roles: ['MERCHANDISER'] });
+    await request(app).get('/job-orders/quality-visibility').set('Authorization', `Bearer ${merch.token}`).expect(200);
+    const inlineStart = `/job-orders/${jobOrderId}/quality-activities/${graph.inlineActivity.id}/executions`;
+    const finalStart = `/job-orders/${jobOrderId}/quality-activities/${graph.finalActivityId}/executions`;
+    const merchAuth = `Bearer ${merch.token}`;
+    const qa = await qaToken(['QA_USER']);
+    const qaAuth = `Bearer ${qa.token}`;
+
+    await request(app).post(inlineStart).set('Authorization', merchAuth).send({}).expect(403);
+    const inline = (await request(app).post(inlineStart).set('Authorization', qaAuth).send({}).expect(201)).body.data;
+    const execution = `/quality-executions/${inline.id}`;
+    await request(app).get(execution).set('Authorization', merchAuth).expect(200);
+    await request(app).get(execution).set('Authorization', `Bearer ${graph.factoryUserToken}`).expect(403);
+    await request(app).put(execution).set('Authorization', merchAuth).send({ expectedVersion: inline.version }).expect(403);
+    await request(app).post(`${execution}/finalize`).set('Authorization', merchAuth).send({ expectedVersion: inline.version }).expect(403);
+    await prisma.qualityActivityExecution.update({
+      where: { id: inline.id },
+      data: { status: 'FINALIZED', outcome: 'FAIL', finalizedAt: new Date(), finalizedById: qa.userId },
+    });
+    await request(app).post(inlineStart).set('Authorization', merchAuth).send({}).expect(403);
+    const retry = (await request(app).post(inlineStart).set('Authorization', qaAuth).send({}).expect(201)).body.data;
+    expect(retry.attemptNumber).toBe(2);
+
+    const detail = (await request(app).get(`/job-orders/${jobOrderId}`).set('Authorization', qaAuth).expect(200)).body.data;
+    const jobOrderLineSizeId = detail.lines[0].sizes[0].id;
+    await request(app)
+      .post(`/job-orders/${jobOrderId}/actions/update-prepared-quantity`)
+      .set('Authorization', `Bearer ${graph.factoryUserToken}`)
+      .set('Idempotency-Key', 'test-prepared-quantity')
+      .send({ expectedVersion: detail.version, sizes: [{ jobOrderLineSizeId, preparedQuantity: 4 }] })
+      .expect(200);
+    const allocations = [{ jobOrderLineSizeId, quantity: 1 }];
+    await request(app).post(finalStart).set('Authorization', merchAuth).send({ allocations }).expect(403);
+    const final = (await request(app).post(finalStart).set('Authorization', qaAuth).send({ allocations }).expect(201)).body.data;
+    const batch = `/quality-executions/final-batches/${final.finalBatch.id}`;
+    await request(app).get(batch).set('Authorization', merchAuth).expect(200);
+    await request(app).post(`${batch}/cancel`).set('Authorization', merchAuth).send({ reason: 'Fixture' }).expect(403);
+    await request(app).post(`${batch}/permanently-reject`).set('Authorization', merchAuth).send({ reason: 'Fixture' }).expect(403);
+    await prisma.finalQualityBatch.update({
+      where: { id: final.finalBatch.id },
+      data: {
+        disposition: 'AWAITING_REINSPECTION',
+        executions: {
+          update: {
+            where: { id: final.id },
+            data: { status: 'FINALIZED', outcome: 'FAIL', finalizedAt: new Date(), finalizedById: qa.userId },
+          },
+        },
+      },
+    });
+    await request(app).post(`${batch}/reinspect`).set('Authorization', merchAuth).send({}).expect(403);
+    const reinspection = (await request(app).post(`${batch}/reinspect`).set('Authorization', qaAuth).send({}).expect(201)).body.data;
+    expect(reinspection.attemptNumber).toBe(2);
+  }, 60000);
+
+  it('advertises the exact read contracts to Job Order viewers without widening their access', async () => {
+    const graph = await createGraph();
+    await createJobOrderWithAvailableQualityWork(graph, 4);
+    const endpoint = '/job-orders/mobile-capabilities';
+    await request(app).get(endpoint).expect(401);
+    const capabilities = await request(app).get(endpoint).set('Authorization', `Bearer ${graph.factoryUserToken}`).expect(200);
+    expect(capabilities.body.data).toEqual({
+      assignedTasks: { version: 1, scope: true, style: true },
+      qualityWork: { version: 1, formCode: true, activityId: true, style: true, readOnlyVisibility: true },
+    });
+    const nonViewer = await createTestUserAndToken({ email: 'quality-capability-distributor@test.local', password: 'pass', roles: ['DISTRIBUTOR'] });
+    await request(app).get(endpoint).set('Authorization', `Bearer ${nonViewer.token}`).expect(403);
+
+    const assigned = () => request(app).get('/job-orders/assigned-tasks').set('Authorization', `Bearer ${graph.factoryUserToken}`);
+    const active = await assigned().query({ scope: 'ACTIVE' }).expect(200);
+    expect(active.body.data.items).toHaveLength(1);
+    expect(active.body.data.items[0].primaryStyle).toMatchObject({
+      consistent: true,
+      style: { id: graph.style.id, styleNumber: graph.style.styleNumber },
+    });
+    const history = await assigned().query({ scope: 'HISTORY' }).expect(200);
+    expect(history.body.data.items).toEqual([]);
+    await request(app).get('/job-orders/quality-visibility').set('Authorization', `Bearer ${graph.factoryUserToken}`).expect(403);
   });
 });
 

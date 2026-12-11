@@ -1,4 +1,4 @@
-import type { JobOrderQualityActivity, QualityRuntimeStatus } from './operations.js';
+import type { JobOrderQualityActivity, JobOrderSummary, QualityRuntimeStatus } from './operations.js';
 
 // ---------------------------------------------------------------------------
 // Record Origin (RPT0 2.2)
@@ -64,12 +64,13 @@ export interface QaWorkStatusBreakdown {
   reconciliationConflict: number;
 }
 
-/** One row of GET /job-orders/quality-work's paginated queue (QW1). */
+/** One row of the paginated quality-work and quality-visibility endpoints. */
 export interface QualityWorkItem {
   jobOrderId: string;
   jobOrderNumber: string;
   factory: { id: string; code: string; name: string };
   activity: JobOrderQualityActivity;
+  primaryStyle?: JobOrderSummary['primaryStyle'];
 }
 
 // ---------------------------------------------------------------------------

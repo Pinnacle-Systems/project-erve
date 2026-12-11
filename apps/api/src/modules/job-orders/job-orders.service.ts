@@ -10,10 +10,10 @@ import { createHash } from 'node:crypto';
 import {
   type AssignedFactoryTaskSummary,
   type JobOrderDetail,
-  type JobOrderQualityActivity,
   type PaginatedResponse,
   type QaWorkStatusBreakdown,
   type QualityRuntimeStatus,
+  type QualityWorkItem,
 } from '@erve/types';
 import { Prisma, prisma } from '../../db/prisma.js';
 import type { FactoryStatus, JobOrderStatus } from '../../db/prisma.js';
@@ -1120,18 +1120,13 @@ export async function getJobOrderDetail(user: CurrentUser, id: string) {
   return toJobOrderView(jobOrder, { includeSourceOrderSheets: canViewOrderSheetProvenance(user), actor: user });
 }
 
-export interface QualityWorkQueueItem {
-  jobOrderId: string;
-  jobOrderNumber: string;
-  factory: { id: string; code: string; name: string };
-  activity: JobOrderQualityActivity;
-}
-
 export interface QualityWorkFilters {
   status?: QualityRuntimeStatus;
   conflict?: boolean;
   factoryId?: string;
   search?: string;
+  formCode?: string;
+  activityId?: string;
 }
 
 export interface QualityWorkPageArgs {
@@ -1154,7 +1149,11 @@ const QUALITY_WORK_CANDIDATE_CHUNK_SIZE = 200;
 // returning an incomplete page as if it were complete.
 const QUALITY_WORK_MAX_CANDIDATES_SCANNED = 5000;
 
-function buildQualityWorkCandidateWhere(factoryId?: string): Prisma.JobOrderWhereInput {
+function buildQualityWorkCandidateWhere({
+  factoryId,
+  formCode,
+  activityId,
+}: Pick<QualityWorkFilters, 'factoryId' | 'formCode' | 'activityId'>): Prisma.JobOrderWhereInput {
   return {
     factoryConfirmationStatus: 'CONFIRMED',
     // Historical-import rows never had live quality work. They are kept
@@ -1163,16 +1162,25 @@ function buildQualityWorkCandidateWhere(factoryId?: string): Prisma.JobOrderWher
     // queues, so it survives any later change to the filter above.
     recordOrigin: 'LIVE_WORKFLOW',
     processFlowVersion: {
-      stages: { some: { status: 'ACTIVE', activityType: 'QUALITY' } },
+      stages: {
+        some: {
+          status: 'ACTIVE',
+          activityType: 'QUALITY',
+          id: activityId,
+          qualityFormVersion: formCode ? { qualityForm: { code: formCode } } : undefined,
+        },
+      },
     },
     ...(factoryId ? { factoryId } : {}),
   };
 }
 
 function matchesQualityWorkFilters(
-  item: QualityWorkQueueItem,
+  item: QualityWorkItem,
   filters: QualityWorkFilters,
 ): boolean {
+  if (filters.activityId && item.activity.processFlowVersionStageId !== filters.activityId) return false;
+  if (filters.formCode && item.activity.qualityForm.code !== filters.formCode) return false;
   if (filters.status && item.activity.status !== filters.status) return false;
   if (filters.conflict !== undefined) {
     const conflict = item.activity.coverage?.reconciliationConflict === true;
@@ -1219,27 +1227,35 @@ function decodeQualityWorkCursor(raw: string): QualityWorkCursor {
   return { jobOrderId, afterSequence };
 }
 
-/**
- * Paginated replacement for the old `take: 100` quality-work queue (QW1).
- * Keeps the exact same candidate predicate and the exact same
- * `toQualityActivityViews` eligibility derivation as before — only the
- * candidate-scanning/pagination strategy around them changed, from "the 100
- * most-recently-updated candidate Job Orders" (which could silently exclude
- * older, still-eligible work) to "every candidate Job Order, scanned in
- * stable id-desc chunks until the page is full."
- */
 export async function getProcessFlowQualityWorkPage(
   user: CurrentUser,
   filters: QualityWorkFilters,
   page: QualityWorkPageArgs,
-): Promise<PaginatedResponse<QualityWorkQueueItem>> {
+) {
   if (!canPerformQaOperation(user))
     throw HttpError.forbidden('Only QA operations users may view QA work');
+  return readProcessFlowQualityWorkPage(user, filters, page);
+}
 
+export async function getProcessFlowQualityVisibilityPage(
+  user: CurrentUser,
+  filters: QualityWorkFilters,
+  page: QualityWorkPageArgs,
+) {
+  if (!canPerformQaOperation(user) && !hasRole(user, 'MERCHANDISER'))
+    throw HttpError.forbidden('You cannot view quality work');
+  return readProcessFlowQualityWorkPage(user, filters, page);
+}
+
+async function readProcessFlowQualityWorkPage(
+  user: CurrentUser,
+  filters: QualityWorkFilters,
+  page: QualityWorkPageArgs,
+): Promise<PaginatedResponse<QualityWorkItem>> {
   const cursor = page.cursor ? decodeQualityWorkCursor(page.cursor) : null;
-  const where = buildQualityWorkCandidateWhere(filters.factoryId);
+  const where = { AND: [getJobOrderVisibilityWhere(user), buildQualityWorkCandidateWhere(filters)] };
 
-  const items: QualityWorkQueueItem[] = [];
+  const items: QualityWorkItem[] = [];
   let scanned = 0;
   let chunkCursor: { id: string } | undefined = cursor ? { id: cursor.jobOrderId } : undefined;
   let skip = 0;
@@ -1264,12 +1280,15 @@ export async function getProcessFlowQualityWorkPage(
           (activity.status !== 'NOT_AVAILABLE' ||
             activity.coverage?.reconciliationConflict === true),
       );
+      if (activities.length === 0) continue;
+      const primaryStyle = resolvePrimaryStyleAcrossLines(job.lines);
       for (const activity of activities) {
-        const candidateItem: QualityWorkQueueItem = {
+        const candidateItem: QualityWorkItem = {
           jobOrderId: job.id,
           jobOrderNumber: job.jobOrderNumber,
           factory: { id: job.factory.id, code: job.factory.code, name: job.factory.name },
           activity,
+          primaryStyle,
         };
         if (matchesQualityWorkFilters(candidateItem, filters)) items.push(candidateItem);
       }
@@ -1326,7 +1345,7 @@ export async function getQualityWorkSummary(
 export async function computeQualityWorkSummary(
   filters: Pick<QualityWorkFilters, 'factoryId'>,
 ): Promise<QaWorkStatusBreakdown> {
-  const where = buildQualityWorkCandidateWhere(filters.factoryId);
+  const where = buildQualityWorkCandidateWhere(filters);
   const byStatus: Record<Exclude<QualityRuntimeStatus, 'NOT_AVAILABLE'>, number> = {
     AVAILABLE: 0,
     IN_PROGRESS: 0,

@@ -188,6 +188,13 @@ jobOrdersRouter.get(
   }),
 );
 
+jobOrdersRouter.get('/mobile-capabilities', canViewJobOrders, (_req, res) => {
+  res.status(200).json(successResponse({
+    assignedTasks: { version: 1, scope: true, style: true },
+    qualityWork: { version: 1, formCode: true, activityId: true, style: true, readOnlyVisibility: true },
+  }));
+});
+
 const canPerformQaOperationRoute = requireRoles('ADMIN', 'QA_USER');
 
 // Must stay registered before "/quality-work" is treated as anything but a
@@ -202,23 +209,24 @@ jobOrdersRouter.get(
   }),
 );
 
+function qualityWorkPageHandler(readPage: typeof jobOrdersService.getProcessFlowQualityWorkPage) {
+  return asyncHandler(async (req, res) => {
+    const { limit, cursor, ...filters } = listQualityWorkQuerySchema.parse(req.query);
+    const page = await readPage(req.user!, filters, { limit, cursor });
+    res.status(200).json(successResponse(page));
+  });
+}
+
 jobOrdersRouter.get(
   '/quality-work',
   canPerformQaOperationRoute,
-  asyncHandler(async (req, res) => {
-    const query = listQualityWorkQuerySchema.parse(req.query);
-    const page = await jobOrdersService.getProcessFlowQualityWorkPage(
-      req.user!,
-      {
-        status: query.status,
-        conflict: query.conflict,
-        factoryId: query.factoryId,
-        search: query.search,
-      },
-      { limit: query.limit, cursor: query.cursor },
-    );
-    res.status(200).json(successResponse(page));
-  }),
+  qualityWorkPageHandler(jobOrdersService.getProcessFlowQualityWorkPage),
+);
+
+jobOrdersRouter.get(
+  '/quality-visibility',
+  requireRoles('ADMIN', 'QA_USER', 'MERCHANDISER'),
+  qualityWorkPageHandler(jobOrdersService.getProcessFlowQualityVisibilityPage),
 );
 
 // UXAUTH-014: the Job Order Factory filter's minimal lookup. QA_USER and

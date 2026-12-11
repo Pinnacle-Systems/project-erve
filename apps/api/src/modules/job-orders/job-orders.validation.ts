@@ -203,6 +203,9 @@ export const listQualityWorkQuerySchema = z.object({
   conflict: queryBooleanSchema.optional(),
   factoryId: z.string().trim().min(1).optional(),
   search: z.string().trim().min(1).optional(),
+  // Match stored identities exactly after trimming transport whitespace.
+  formCode: z.string().trim().min(1).optional(),
+  activityId: z.string().trim().min(1).optional(),
   cursor: z.string().trim().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
 });
