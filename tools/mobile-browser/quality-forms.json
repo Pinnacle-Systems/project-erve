@@ -1,0 +1,1018 @@
+{
+  "ppm": {
+    "id": "fixture-ppm",
+    "jobOrderId": "phase2c-fixture",
+    "jobOrderNumber": "FIXTURE ONLY",
+    "primaryStyle": {
+      "consistent": true,
+      "style": {
+        "id": "fixture-style",
+        "styleNumber": "FX-TEE-01",
+        "styleName": "Fixture tee",
+        "primaryImage": null
+      }
+    },
+    "processFlowActivityId": "fixture-ppm-activity",
+    "activityName": "SIZE SET / PRE-PRODUCTION REPORT",
+    "qualityForm": {
+      "id": "form",
+      "code": "PPM",
+      "name": "Pre-Production Meeting Report",
+      "versionId": "version-1",
+      "versionNumber": 1
+    },
+    "attemptNumber": 1,
+    "batchNumber": 1,
+    "inspectedQuantity": null,
+    "ppSample": null,
+    "productionContext": null,
+    "coverage": null,
+    "status": "DRAFT",
+    "version": 2,
+    "startedAt": "2026-12-01T08:00:00Z",
+    "finalizedAt": null,
+    "responses": {
+      "expectedVersion": 2,
+      "checklistResponses": [],
+      "aqlResults": [],
+      "defects": [],
+      "correctiveActions": [],
+      "testResults": [],
+      "quantities": [],
+      "comments": [
+        {
+          "componentId": "notes",
+          "value": "Confirm wash standard."
+        }
+      ],
+      "fieldResponses": [
+        {
+          "componentId": "meeting",
+          "fieldKey": "meetingDate",
+          "value": "2026-08-20"
+        },
+        {
+          "componentId": "meeting",
+          "fieldKey": "conductedBy",
+          "value": "Asha"
+        }
+      ],
+      "attendees": [
+        {
+          "componentId": "attendees",
+          "roleKey": "Merchandiser",
+          "attendeeName": "Meera"
+        }
+      ],
+      "actions": [
+        {
+          "componentId": "follow-up",
+          "values": {
+            "action": "Approve trims",
+            "owner": "Ravi",
+            "targetDate": "2026-08-24"
+          }
+        }
+      ],
+      "signoffs": [
+        {
+          "componentId": "signatures",
+          "roleKey": "inspector",
+          "signatoryName": "Anil"
+        }
+      ],
+      "outcome": null
+    },
+    "attachments": [],
+    "sections": [
+      {
+        "id": "meeting-section",
+        "sequence": 1,
+        "title": "Meeting context",
+        "components": [
+          {
+            "id": "context",
+            "sequence": 1,
+            "type": "SYSTEM_CONTEXT",
+            "title": "System context",
+            "config": {
+              "fields": [
+                {
+                  "key": "supplier",
+                  "label": "Supplier"
+                },
+                {
+                  "key": "order",
+                  "label": "Order Number"
+                },
+                {
+                  "key": "quantity",
+                  "label": "Quantity"
+                }
+              ]
+            },
+            "systemValue": [
+              {
+                "key": "supplier",
+                "value": "Clifton",
+                "available": true
+              },
+              {
+                "key": "order",
+                "value": "PO-2026-000001",
+                "available": true
+              },
+              {
+                "key": "quantity",
+                "value": 60,
+                "available": true
+              }
+            ]
+          },
+          {
+            "id": "meeting",
+            "sequence": 2,
+            "type": "FIELD_GROUP",
+            "title": "Meeting details",
+            "config": {
+              "fields": [
+                {
+                  "key": "meetingDate",
+                  "label": "Meeting Date",
+                  "dataType": "DATE",
+                  "required": true
+                },
+                {
+                  "key": "conductedBy",
+                  "label": "Meeting Conducted By",
+                  "dataType": "TEXT",
+                  "required": true
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "people-section",
+        "sequence": 2,
+        "title": "People and follow-up",
+        "components": [
+          {
+            "id": "attendees",
+            "sequence": 1,
+            "type": "ATTENDEE_LIST",
+            "title": "Attendees",
+            "config": {
+              "roles": ["Merchandiser", "QA"]
+            }
+          },
+          {
+            "id": "follow-up",
+            "sequence": 2,
+            "type": "ACTION_LIST",
+            "title": "Follow-up actions",
+            "config": {
+              "columns": [
+                {
+                  "key": "action",
+                  "label": "Action",
+                  "dataType": "TEXT",
+                  "required": true
+                },
+                {
+                  "key": "owner",
+                  "label": "Owner",
+                  "dataType": "TEXT"
+                },
+                {
+                  "key": "targetDate",
+                  "label": "Target date",
+                  "dataType": "DATE"
+                }
+              ]
+            }
+          },
+          {
+            "id": "notes",
+            "sequence": 3,
+            "type": "COMMENTS",
+            "title": "Notes",
+            "config": {}
+          }
+        ]
+      },
+      {
+        "id": "approval-section",
+        "sequence": 3,
+        "title": "Approval",
+        "components": [
+          {
+            "id": "ppm-evidence",
+            "sequence": 0,
+            "type": "ATTACHMENTS",
+            "title": "Meeting evidence",
+            "config": {
+              "requirements": [
+                {
+                  "key": "photo",
+                  "label": "Meeting photo",
+                  "required": true
+                }
+              ]
+            }
+          },
+          {
+            "id": "signatures",
+            "sequence": 1,
+            "type": "SIGNATURES",
+            "title": "Sign-off",
+            "config": {
+              "roles": [
+                {
+                  "key": "inspector",
+                  "label": "Inspector",
+                  "required": true
+                },
+                {
+                  "key": "qaManager",
+                  "label": "QA Manager",
+                  "required": true
+                },
+                {
+                  "key": "supplier",
+                  "label": "Supplier",
+                  "required": true
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "inline": {
+    "id": "fixture-inline",
+    "jobOrderId": "phase2c-fixture",
+    "jobOrderNumber": "FIXTURE ONLY",
+    "primaryStyle": {
+      "consistent": true,
+      "style": {
+        "id": "fixture-style",
+        "styleNumber": "FX-TEE-01",
+        "styleName": "Fixture tee",
+        "primaryImage": null
+      }
+    },
+    "processFlowActivityId": "fixture-inline-activity",
+    "activityName": "Inline Inspection",
+    "qualityForm": {
+      "id": "form",
+      "code": "INLINE",
+      "name": "Inline Inspection Report",
+      "versionId": "version-1",
+      "versionNumber": 1
+    },
+    "attemptNumber": 1,
+    "batchNumber": 1,
+    "inspectedQuantity": null,
+    "ppSample": null,
+    "productionContext": {
+      "associatedActivity": {
+        "id": "sewing-stage",
+        "code": "SEWING",
+        "name": "Sewing"
+      },
+      "stages": [
+        {
+          "id": "cutting-stage",
+          "code": "CUTTING",
+          "name": "Cutting",
+          "status": "COMPLETED",
+          "relationship": "PREVIOUS"
+        },
+        {
+          "id": "sewing-stage",
+          "code": "SEWING",
+          "name": "Sewing",
+          "status": "IN_PROGRESS",
+          "relationship": "ASSOCIATED"
+        },
+        {
+          "id": "finishing-stage",
+          "code": "FINISHING",
+          "name": "Finishing",
+          "status": "NOT_STARTED",
+          "relationship": "FOLLOWING"
+        }
+      ]
+    },
+    "coverage": null,
+    "status": "DRAFT",
+    "version": 2,
+    "startedAt": "2026-12-01T08:00:00Z",
+    "finalizedAt": null,
+    "responses": {
+      "expectedVersion": 2,
+      "checklistResponses": [],
+      "aqlResults": [],
+      "defects": [],
+      "correctiveActions": [],
+      "testResults": [],
+      "quantities": [],
+      "comments": [],
+      "fieldResponses": [],
+      "attendees": [],
+      "actions": [],
+      "signoffs": [],
+      "outcome": null
+    },
+    "attachments": [],
+    "sections": [
+      {
+        "id": "s2",
+        "sequence": 2,
+        "title": "Conclusion",
+        "components": [
+          {
+            "id": "outcome",
+            "sequence": 1,
+            "type": "INSPECTION_OUTCOME",
+            "title": "Outcome",
+            "config": {
+              "allowedOutcomes": ["PASS", "FAIL"]
+            }
+          },
+          {
+            "id": "sign",
+            "sequence": 2,
+            "type": "SIGNATURES",
+            "title": "Sign-off",
+            "config": {
+              "roles": [
+                {
+                  "key": "qa",
+                  "label": "Quality Controller",
+                  "required": true
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "s1",
+        "sequence": 1,
+        "title": "Inspection",
+        "components": [
+          {
+            "id": "context",
+            "sequence": 1,
+            "type": "SYSTEM_CONTEXT",
+            "title": "Context",
+            "config": {
+              "fields": [
+                {
+                  "key": "job",
+                  "label": "Job Order"
+                }
+              ]
+            },
+            "systemValue": [
+              {
+                "key": "job",
+                "value": "JO-1",
+                "available": true
+              }
+            ]
+          },
+          {
+            "id": "progress",
+            "sequence": 2,
+            "type": "PRODUCTION_PROGRESS",
+            "title": "Progress",
+            "config": {
+              "metrics": [
+                {
+                  "key": "cut",
+                  "label": "% Cut",
+                  "sourceActivityCode": "CUTTING"
+                },
+                {
+                  "key": "sewn",
+                  "label": "% Sewn",
+                  "sourceActivityCode": "SEWING"
+                },
+                {
+                  "key": "finish",
+                  "label": "% Finish",
+                  "sourceActivityCode": "FINISHING"
+                }
+              ]
+            }
+          },
+          {
+            "id": "check",
+            "sequence": 3,
+            "type": "CHECKLIST",
+            "title": "Checklist",
+            "config": {
+              "items": [
+                {
+                  "key": "work",
+                  "label": "Workmanship"
+                }
+              ],
+              "responseOptions": ["PASSED", "FAILED"]
+            }
+          },
+          {
+            "id": "aql",
+            "sequence": 4,
+            "type": "AQL_RESULT",
+            "title": "AQL",
+            "config": {
+              "criteria": [
+                {
+                  "severity": "MAJOR",
+                  "aql": 2.5
+                }
+              ]
+            }
+          },
+          {
+            "id": "defects",
+            "sequence": 5,
+            "type": "DEFECT_LIST",
+            "title": "Defects",
+            "config": {
+              "severities": ["MAJOR"],
+              "captureQuantity": true
+            }
+          },
+          {
+            "id": "actions",
+            "sequence": 6,
+            "type": "CORRECTIVE_ACTIONS",
+            "title": "Actions",
+            "config": {
+              "columns": [
+                {
+                  "key": "action",
+                  "label": "Action",
+                  "dataType": "TEXT"
+                }
+              ]
+            }
+          },
+          {
+            "id": "tests",
+            "sequence": 7,
+            "type": "TEST_RESULTS",
+            "title": "Tests",
+            "config": {
+              "tests": [
+                {
+                  "key": "gsm",
+                  "label": "GSM",
+                  "responseOptions": ["PASSED", "FAILED"]
+                }
+              ]
+            }
+          },
+          {
+            "id": "quantity",
+            "sequence": 8,
+            "type": "QUANTITY_RECONCILIATION",
+            "title": "Quantities",
+            "config": {
+              "fields": [
+                {
+                  "key": "order",
+                  "label": "Order",
+                  "source": "SYSTEM"
+                },
+                {
+                  "key": "inspected",
+                  "label": "Inspected"
+                }
+              ]
+            },
+            "systemValue": [
+              {
+                "key": "order",
+                "value": 100,
+                "available": true
+              }
+            ]
+          },
+          {
+            "id": "comment",
+            "sequence": 9,
+            "type": "COMMENTS",
+            "title": "Comments",
+            "config": {}
+          },
+          {
+            "id": "files",
+            "sequence": 10,
+            "type": "ATTACHMENTS",
+            "title": "Evidence",
+            "config": {
+              "requirements": [
+                {
+                  "key": "photo",
+                  "label": "Photo"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "final": {
+    "id": "fixture-final",
+    "jobOrderId": "phase2c-fixture",
+    "jobOrderNumber": "FIXTURE ONLY",
+    "primaryStyle": {
+      "consistent": true,
+      "style": {
+        "id": "fixture-style",
+        "styleNumber": "FX-TEE-01",
+        "styleName": "Fixture tee",
+        "primaryImage": null
+      }
+    },
+    "processFlowActivityId": "fixture-final-activity",
+    "activityName": "Final Inspection",
+    "qualityForm": {
+      "id": "form",
+      "code": "FINAL",
+      "name": "Final Inspection Report",
+      "versionId": "version-1",
+      "versionNumber": 1
+    },
+    "attemptNumber": 1,
+    "batchNumber": 2,
+    "inspectedQuantity": 25,
+    "ppSample": null,
+    "productionContext": {
+      "associatedActivity": {
+        "id": "sewing-stage",
+        "code": "SEWING",
+        "name": "Sewing"
+      },
+      "stages": [
+        {
+          "id": "cutting-stage",
+          "code": "CUTTING",
+          "name": "Cutting",
+          "status": "COMPLETED",
+          "relationship": "PREVIOUS"
+        },
+        {
+          "id": "sewing-stage",
+          "code": "SEWING",
+          "name": "Sewing",
+          "status": "IN_PROGRESS",
+          "relationship": "ASSOCIATED"
+        },
+        {
+          "id": "finishing-stage",
+          "code": "FINISHING",
+          "name": "Finishing",
+          "status": "NOT_STARTED",
+          "relationship": "FOLLOWING"
+        }
+      ]
+    },
+    "coverage": {
+      "preparedQuantityAuthoritative": true,
+      "preparedQuantity": 60,
+      "inspectedQuantity": 20,
+      "remainingQuantity": 40,
+      "complete": false,
+      "reconciliationConflict": false,
+      "state": "IN_PROGRESS",
+      "passedBatches": 1,
+      "failedBatches": 0,
+      "hasFailedBatches": false,
+      "batches": [
+        {
+          "id": "batch-1",
+          "batchNumber": 1,
+          "inspectedQuantity": 20,
+          "status": "FINALIZED",
+          "outcome": "PASS",
+          "finalizedAt": "2026-08-20T10:00:00.000Z"
+        },
+        {
+          "id": "fixture-batch",
+          "batchNumber": 2,
+          "inspectedQuantity": 25,
+          "status": "DRAFT",
+          "outcome": null,
+          "finalizedAt": null
+        }
+      ],
+      "availableForNewFinalBatch": 15,
+      "availableBySize": [
+        {
+          "jobOrderLineSizeId": "fixture-size",
+          "sizeCode": "M",
+          "sizeLabel": "Medium",
+          "preparedQuantity": 60,
+          "allocatedQuantity": 45,
+          "availableQuantity": 15
+        }
+      ]
+    },
+    "status": "DRAFT",
+    "version": 2,
+    "startedAt": "2026-12-01T08:00:00Z",
+    "finalizedAt": null,
+    "responses": {
+      "expectedVersion": 2,
+      "checklistResponses": [],
+      "aqlResults": [],
+      "defects": [],
+      "correctiveActions": [],
+      "testResults": [],
+      "quantities": [],
+      "comments": [],
+      "fieldResponses": [],
+      "attendees": [],
+      "actions": [],
+      "signoffs": [],
+      "outcome": null
+    },
+    "attachments": [],
+    "sections": [
+      {
+        "id": "s2",
+        "sequence": 2,
+        "title": "Conclusion",
+        "components": [
+          {
+            "id": "outcome",
+            "sequence": 1,
+            "type": "INSPECTION_OUTCOME",
+            "title": "Outcome",
+            "config": {
+              "allowedOutcomes": ["PASS", "FAIL"]
+            }
+          },
+          {
+            "id": "sign",
+            "sequence": 2,
+            "type": "SIGNATURES",
+            "title": "Sign-off",
+            "config": {
+              "roles": [
+                {
+                  "key": "qa",
+                  "label": "Quality Controller",
+                  "required": true
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "s1",
+        "sequence": 1,
+        "title": "Inspection",
+        "components": [
+          {
+            "id": "context",
+            "sequence": 1,
+            "type": "SYSTEM_CONTEXT",
+            "title": "Context",
+            "config": {
+              "fields": [
+                {
+                  "key": "job",
+                  "label": "Job Order"
+                }
+              ]
+            },
+            "systemValue": [
+              {
+                "key": "job",
+                "value": "JO-1",
+                "available": true
+              }
+            ]
+          },
+          {
+            "id": "progress",
+            "sequence": 2,
+            "type": "PRODUCTION_PROGRESS",
+            "title": "Progress",
+            "config": {
+              "metrics": [
+                {
+                  "key": "cut",
+                  "label": "% Cut",
+                  "sourceActivityCode": "CUTTING"
+                },
+                {
+                  "key": "sewn",
+                  "label": "% Sewn",
+                  "sourceActivityCode": "SEWING"
+                },
+                {
+                  "key": "finish",
+                  "label": "% Finish",
+                  "sourceActivityCode": "FINISHING"
+                }
+              ]
+            }
+          },
+          {
+            "id": "check",
+            "sequence": 3,
+            "type": "CHECKLIST",
+            "title": "Checklist",
+            "config": {
+              "items": [
+                {
+                  "key": "work",
+                  "label": "Workmanship"
+                }
+              ],
+              "responseOptions": ["PASSED", "FAILED"]
+            }
+          },
+          {
+            "id": "aql",
+            "sequence": 4,
+            "type": "AQL_RESULT",
+            "title": "AQL",
+            "config": {
+              "criteria": [
+                {
+                  "severity": "MAJOR",
+                  "aql": 2.5
+                }
+              ]
+            }
+          },
+          {
+            "id": "defects",
+            "sequence": 5,
+            "type": "DEFECT_LIST",
+            "title": "Defects",
+            "config": {
+              "severities": ["MAJOR"],
+              "captureQuantity": true
+            }
+          },
+          {
+            "id": "actions",
+            "sequence": 6,
+            "type": "CORRECTIVE_ACTIONS",
+            "title": "Actions",
+            "config": {
+              "columns": [
+                {
+                  "key": "action",
+                  "label": "Action",
+                  "dataType": "TEXT"
+                }
+              ]
+            }
+          },
+          {
+            "id": "tests",
+            "sequence": 7,
+            "type": "TEST_RESULTS",
+            "title": "On-site tests",
+            "config": {
+              "tests": [
+                {
+                  "key": "gsm",
+                  "label": "GSM",
+                  "responseOptions": ["PASSED", "FAILED", "N/A"]
+                },
+                {
+                  "key": "certificate",
+                  "label": "Certificate inspection",
+                  "responseOptions": ["ACCEPTABLE", "NOT ACCEPTABLE", "NOT AVAILABLE"]
+                }
+              ]
+            }
+          },
+          {
+            "id": "quantity",
+            "sequence": 8,
+            "type": "QUANTITY_RECONCILIATION",
+            "title": "Inspection and shipment sampling",
+            "config": {
+              "fields": [
+                {
+                  "key": "totalOrderQuantity",
+                  "label": "Total Order Quantity",
+                  "dataType": "NUMBER",
+                  "source": "SYSTEM"
+                },
+                {
+                  "key": "quantityInspected",
+                  "label": "Quantity Inspected",
+                  "dataType": "NUMBER",
+                  "source": "SYSTEM"
+                },
+                {
+                  "key": "numberOfBoxes",
+                  "label": "Number of Boxes",
+                  "dataType": "NUMBER"
+                },
+                {
+                  "key": "openCartons",
+                  "label": "Open Cartons",
+                  "dataType": "NUMBER"
+                }
+              ]
+            },
+            "systemValue": [
+              {
+                "key": "totalOrderQuantity",
+                "value": 100,
+                "available": true
+              },
+              {
+                "key": "quantityInspected",
+                "value": 25,
+                "available": true
+              }
+            ]
+          },
+          {
+            "id": "comment",
+            "sequence": 9,
+            "type": "COMMENTS",
+            "title": "Comments",
+            "config": {}
+          },
+          {
+            "id": "files",
+            "sequence": 10,
+            "type": "ATTACHMENTS",
+            "title": "Evidence",
+            "config": {
+              "requirements": [
+                {
+                  "key": "photo",
+                  "label": "Photo"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "finalBatch": {
+      "id": "fixture-batch",
+      "batchNumber": 2,
+      "physicalQuantity": 25,
+      "disposition": "DRAFT",
+      "allocations": [
+        {
+          "jobOrderLineSizeId": "fixture-size",
+          "sizeCode": "M",
+          "sizeLabel": "Medium",
+          "quantity": 25
+        }
+      ],
+      "attempts": [
+        {
+          "id": "fixture-final",
+          "attemptNumber": 1,
+          "status": "DRAFT",
+          "outcome": null,
+          "rejectionReason": null,
+          "startedAt": "2026-12-01T08:00:00Z",
+          "finalizedAt": null
+        }
+      ],
+      "release": null
+    }
+  },
+  "sample": {
+    "id": "phase2c-fixture",
+    "version": 3,
+    "updatedAt": "2026-01-01",
+    "jobOrderNumber": "FIXTURE ONLY",
+    "purchaseOrderNumber": "PO-1",
+    "factory": {
+      "id": "factory",
+      "code": "F",
+      "name": "Factory"
+    },
+    "status": "QA_IN_PROGRESS",
+    "totals": {
+      "prepared": 30,
+      "availableToInspect": 30,
+      "accepted": 0,
+      "rework": 0,
+      "awaitingReinspection": 0,
+      "permanentlyRejected": 0,
+      "finalApproved": 0
+    },
+    "distributor": null,
+    "seasons": [],
+    "lines": [
+      {
+        "jobOrderLineSizeId": "line-fixture-sample-form",
+        "styleNumber": "STYLE",
+        "styleName": "Style",
+        "colour": null,
+        "sizeCode": "M",
+        "sizeLabel": "M",
+        "orderedQuantity": 10,
+        "preparedQuantity": 10,
+        "availableToInspect": 10,
+        "acceptedQuantity": 0,
+        "reworkQuantity": 0,
+        "awaitingReinspectionQuantity": 0,
+        "permanentlyRejectedQuantity": 0
+      }
+    ],
+    "sessions": [
+      {
+        "id": "fixture-sample-session",
+        "cycleNumber": 1,
+        "status": "DRAFT",
+        "version": 1,
+        "inspector": {
+          "id": "qa",
+          "name": "QA",
+          "email": "qa@test"
+        },
+        "finalizedAt": null,
+        "reopenedAt": null,
+        "reopenReason": null,
+        "createdAt": "2026-01-01",
+        "updatedAt": "2026-01-01",
+        "forms": [
+          {
+            "id": "fixture-sample-form",
+            "status": "DRAFT",
+            "version": 1,
+            "finalizedAt": null,
+            "reopenedAt": null,
+            "reopenReason": null,
+            "jobOrderLineSizeId": "line-fixture-sample-form",
+            "sourceReworkTaskId": null,
+            "styleNumber": "FX-TEE-01",
+            "styleName": "Fixture tee",
+            "colour": null,
+            "sizeCode": "M",
+            "sizeLabel": "M",
+            "preparedQuantity": 10,
+            "sampleQuantity": 2,
+            "checklist": [
+              {
+                "itemCode": "FABRIC",
+                "status": "YES",
+                "remarks": "M remark",
+                "label": "Fabric quality"
+              },
+              {
+                "itemCode": "FIT",
+                "status": "YES",
+                "remarks": "M remark",
+                "label": "Fit and measurements"
+              },
+              {
+                "itemCode": "WORKMANSHIP",
+                "status": null,
+                "remarks": "M remark",
+                "label": "Workmanship"
+              }
+            ],
+            "inspectionRemarks": "M inspection",
+            "inspectedQuantity": 4,
+            "acceptedQuantity": 3,
+            "reworkQuantity": 1,
+            "permanentlyRejectedQuantity": 0,
+            "defectCategory": "STITCHING",
+            "otherDefectDetails": null,
+            "defectNotes": "M defect"
+          }
+        ],
+        "evidence": [],
+        "processFlowPpSample": {
+          "executionId": "fixture-sample",
+          "processFlowActivityId": "fixture-sample-activity",
+          "qualityFormVersionId": "fixture-sample-v1",
+          "sampleQuantity": 2,
+          "decision": null
+        }
+      }
+    ],
+    "reworkTasks": []
+  }
+}

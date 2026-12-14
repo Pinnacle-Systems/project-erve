@@ -4,7 +4,8 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    # The tip of the mobile stack can run CI before opening a PR.
+    branches: [main, feature/mobile-polishing-phase2d]
 
 permissions:
   contents: read
@@ -75,11 +76,6 @@ jobs:
       - name: Run @erve/client tests
         run: pnpm --filter @erve/client test
 
-      # Mobile OTA updater: service state machine, safety guards, native
-      # fingerprint, and publisher <-> app signature/crypto compatibility.
-      - name: Run @erve/mobile OTA tests
-        run: pnpm --filter @erve/mobile exec vitest run src/ota scripts/ota
-
       - name: Verify native PR8 CDP driver contracts
         run: node --test tools/pr8/*.test.mjs
 
@@ -102,7 +98,29 @@ jobs:
           ISS044_PDF_EVIDENCE_DIR: ${{ runner.temp }}/iss044-pdfs
           BATCH4_PDF_EVIDENCE_DIR: ${{ startsWith(github.head_ref, 'batch4/') && format('{0}/batch4-pdfs', runner.temp) || '' }}
           PR2B_PDF_EVIDENCE_DIR: ${{ github.head_ref == 'feature/pr2b-job-order-pdf' && '.artifacts/pr2b-pdf' || '' }}
-        run: pnpm --filter @erve/web test
+        shell: bash
+        run: |
+          pnpm --filter @erve/web test \
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/web-raw.json" 2>&1 | tee "$RUNNER_TEMP/web-raw.log"
+
+      - name: Prepare web test evidence
+        if: always()
+        env:
+          RAW_REPORT: ${{ runner.temp }}/web-raw.json
+          RAW_LOG: ${{ runner.temp }}/web-raw.log
+          EVIDENCE_DIR: ${{ runner.temp }}/web-tests
+        run: node tools/ci/vitest-evidence.mjs "$RAW_REPORT" "$RAW_LOG" "$EVIDENCE_DIR"
+
+      - name: Upload web test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-tests-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/web-tests/report.json
+            ${{ runner.temp }}/web-tests/failures.log
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Render EIPL continuation-header PDF evidence
         if: success() && startsWith(github.head_ref, 'fix/iss-044-')
@@ -136,6 +154,137 @@ jobs:
         with:
           name: pr2b-job-order-pdfs-${{ github.event.pull_request.head.sha }}
           path: apps/web/.artifacts/pr2b-pdf/*.pdf
+          if-no-files-found: error
+          retention-days: 14
+
+  mobile-tests:
+    name: Mobile regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Resolve pnpm version from packageManager field
+        id: pnpm-version
+        run: |
+          PNPM_VERSION=$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")
+          echo "Resolved pnpm version: $PNPM_VERSION"
+          echo "version=$PNPM_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Activate pnpm via Corepack
+        run: corepack prepare pnpm@${{ steps.pnpm-version.outputs.version }} --activate
+
+      - name: Get pnpm store directory
+        id: pnpm-store
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The package script discovers all tests, including src/ota and scripts/ota.
+      - name: Run the full mobile suite
+        shell: bash
+        run: |
+          pnpm --filter @erve/mobile test \
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/mobile-raw.json" 2>&1 | tee "$RUNNER_TEMP/mobile-raw.log"
+
+      - name: Prepare mobile test evidence
+        if: always()
+        env:
+          RAW_REPORT: ${{ runner.temp }}/mobile-raw.json
+          RAW_LOG: ${{ runner.temp }}/mobile-raw.log
+          EVIDENCE_DIR: ${{ runner.temp }}/mobile-tests
+        run: node tools/ci/vitest-evidence.mjs "$RAW_REPORT" "$RAW_LOG" "$EVIDENCE_DIR"
+
+      - name: Upload mobile test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-tests-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/mobile-tests/report.json
+            ${{ runner.temp }}/mobile-tests/failures.log
+          if-no-files-found: error
+          retention-days: 14
+
+  mobile-browser:
+    name: Mobile browser acceptance (synthetic fixtures)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Resolve pnpm version from packageManager field
+        id: pnpm-version
+        run: |
+          PNPM_VERSION=$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")
+          echo "Resolved pnpm version: $PNPM_VERSION"
+          echo "version=$PNPM_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Activate pnpm via Corepack
+        run: corepack prepare pnpm@${{ steps.pnpm-version.outputs.version }} --activate
+
+      - name: Get pnpm store directory
+        id: pnpm-store
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build fixture-targeted mobile bundle
+        env:
+          VITE_API_URL: /__fixture_api
+        run: pnpm --filter @erve/mobile build
+
+      - name: Verify Factory, QA and Distributor workflows
+        id: browser
+        env:
+          CHROME_BINARY: /usr/bin/google-chrome
+          MOBILE_BROWSER_EVIDENCE: ${{ runner.temp }}/mobile-browser
+        run: node tools/mobile-browser/run.mjs
+
+      - name: Upload synthetic mobile browser evidence
+        if: always() && steps.browser.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-browser-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/mobile-browser/*/*.json
+            ${{ runner.temp }}/mobile-browser/*/failures.log
+            ${{ runner.temp }}/mobile-browser/*/screenshots/*.png
           if-no-files-found: error
           retention-days: 14
 
@@ -234,7 +383,29 @@ jobs:
         run: pnpm --filter @erve/api run bundle
 
       - name: Run API tests (shard ${{ matrix.shard }}/4)
-        run: pnpm --filter @erve/api exec vitest run --shard=${{ matrix.shard }}/4
+        shell: bash
+        run: |
+          pnpm --filter @erve/api exec vitest run --shard=${{ matrix.shard }}/4 \
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/api-raw.json" 2>&1 | tee "$RUNNER_TEMP/api-raw.log"
+
+      - name: Prepare API shard test evidence
+        if: always()
+        env:
+          RAW_REPORT: ${{ runner.temp }}/api-raw.json
+          RAW_LOG: ${{ runner.temp }}/api-raw.log
+          EVIDENCE_DIR: ${{ runner.temp }}/api-tests
+        run: node tools/ci/vitest-evidence.mjs "$RAW_REPORT" "$RAW_LOG" "$EVIDENCE_DIR"
+
+      - name: Upload API shard test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-shard-${{ matrix.shard }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/api-tests/report.json
+            ${{ runner.temp }}/api-tests/failures.log
+          if-no-files-found: error
+          retention-days: 14
 
       # Independent CI verification of the extracted release artifact:
       # Builds the production tarball via package-production.sh, extracts it,
