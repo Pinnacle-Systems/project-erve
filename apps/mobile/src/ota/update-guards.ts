@@ -76,6 +76,9 @@ export const PROTECTED_ROUTE_PATTERNS: ReadonlyArray<{ pattern: string; reason: 
   { pattern: '/quality-work/:jobOrderId/:activityId', reason: 'A quality activity is open' },
   { pattern: '/qa/:id', reason: 'A QA inspection is open' },
   { pattern: '/quality-executions/:executionId', reason: 'A quality execution is open' },
+  { pattern: '/distributor/sales', reason: 'A sales entry is open' },
+  { pattern: '/distributor/returns', reason: 'A return entry is open' },
+  { pattern: '/distributor/history/:kind/:id', reason: 'A transaction detail is open' },
   { pattern: '/factory-tasks/:id', reason: 'A production task is open' },
   { pattern: '/job-orders/:id', reason: 'A job order is open' },
 ];

@@ -37,8 +37,17 @@ describe('mobile navigation policy', () => {
     expect(secondaryNavigation(['FACTORY_USER', 'QA_USER'])?.to).toBe('/work');
     expect(secondaryNavigation(['ADMIN'])?.title).toBe('Operations');
   });
+  it('opens Distributor work from Home and keeps transaction entry focused', () => {
+    expect(homeActions(['DISTRIBUTOR']).map(action => action.to)).toEqual([
+      '/distributor/sales', '/distributor/returns', '/distributor/inventory', '/distributor/history',
+    ]);
+    expect(secondaryNavigation(['DISTRIBUTOR'])).toEqual({ to: '/distributor/history', title: 'History' });
+    expect(screenContext('/distributor/sales').focused).toBe(true);
+    expect(screenContext('/distributor/returns').focused).toBe(true);
+    expect(screenContext('/distributor/history').focused).toBe(false);
+  });
   it('exposes no inactive workflow for deferred roles', () => {
-    for (const role of ['ACCOUNTANT', 'SENIOR_MANAGEMENT', 'DISTRIBUTOR'] as const) {
+    for (const role of ['ACCOUNTANT', 'SENIOR_MANAGEMENT'] as const) {
       expect(homeActions([role])).toEqual([]);
       expect(secondaryNavigation([role])).toBeNull();
     }

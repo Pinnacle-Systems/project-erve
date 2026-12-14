@@ -21,6 +21,7 @@ import { ensureFinancialYear } from '../master-data/financial-year.service.js';
 import { allocateDocumentSerial } from '../master-data/document-sequence.service.js';
 import { DOCUMENT_PREFIXES, formatDocumentNumber } from '../master-data/document-number.util.js';
 import { staffRefForReader } from './staff-identity.js';
+import { transactionDestinationSelect, transactionStore } from './transaction-store.js';
 import { computeAvailability, getSaleOrReturnPairQuantities, saleOrReturnPositionLockKey } from './sale-or-return-quantities.js';
 
 type Tx = Prisma.TransactionClient;
@@ -68,6 +69,7 @@ function returnInclude(canReadImages: boolean) {
         saleOrderLine: {
           select: {
             saleOrder: { select: { id: true, saleOrderNumber: true } },
+            destination: { select: transactionDestinationSelect },
             style: {
               select: { id: true, styleNumber: true, styleName: true, images: stylePrimaryImageIncludeFor(canReadImages) },
             },
@@ -112,6 +114,7 @@ function toReturnView(record: ReturnRecord, canReadImages: boolean, internalRead
       saleOrderLineId: line.saleOrderLineId,
       saleOrderId: line.saleOrderLine.saleOrder.id,
       saleOrderNumber: line.saleOrderLine.saleOrder.saleOrderNumber,
+      store: transactionStore(line.saleOrderLine.destination),
       styleId: line.saleOrderLine.style.id,
       styleNumber: line.saleOrderLine.style.styleNumber,
       styleName: line.saleOrderLine.style.styleName,

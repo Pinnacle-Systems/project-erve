@@ -925,6 +925,8 @@ export interface SaleOrReturnPositionRow {
 export type DistributorReturnStatus = 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'RECEIVED' | 'CANCELLED';
 
 export interface DistributorReturnLineView {
+  /** Frozen destination identity. Older servers can omit this field. */
+  store?: TransactionStoreIdentity | null;
   id: string;
   erveDispatch: { id: string; erveDispatchNumber: string };
   saleOrderLineId: string;
@@ -969,7 +971,14 @@ export interface DistributorReturnView extends VersionedResource {
   lines: DistributorReturnLineView[];
 }
 
+export interface TransactionStoreIdentity {
+  storeKey: string;
+  code: string | null;
+  name: string;
+}
+
 export interface DistributorSalesReportLineView {
+  store?: TransactionStoreIdentity | null;
   id: string;
   erveDispatch: { id: string; erveDispatchNumber: string };
   saleOrderLineId: string;

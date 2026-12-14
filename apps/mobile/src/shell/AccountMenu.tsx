@@ -1,4 +1,4 @@
-import { type SVGProps, useState } from 'react';
+import { type SVGProps, useRef, useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Button,
@@ -13,6 +13,7 @@ import { ThemeModeSelector } from '../theme/ThemeModeSelector.js';
 import { PoweredByPinnacleBranding } from '../branding/PoweredByPinnacleBranding.js';
 import { OtaStatusSection } from '../ota/OtaStatusSection.js';
 import { BiometricLoginSection } from './BiometricLoginSection.js';
+import { inFlightWrites } from '../ota/inflight-writes.js';
 
 function PersonIcon(props: SVGProps<SVGSVGElement>) {
   return (
@@ -62,6 +63,12 @@ const ICON_BUTTON_CLASS =
  */
 export function AccountMenu() {
   const [open, setOpen] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const loggingOut = useRef(false);
+  const writes = useSyncExternalStore(
+    listener => inFlightWrites.subscribe(listener),
+    () => inFlightWrites.count(),
+  );
   const navigate = useNavigate();
   const { user, logout } = useAuth();
 
@@ -70,7 +77,7 @@ export function AccountMenu() {
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => { setOpen(next); setConfirmLogout(false); }}>
       <DialogTrigger asChild>
         <button type="button" aria-label="Account menu" className={ICON_BUTTON_CLASS}>
           <PersonIcon className="h-6 w-6" />
@@ -103,16 +110,30 @@ export function AccountMenu() {
         <OtaStatusSection />
 
         <div className="mt-5 border-t border-border pt-4">
+          {writes > 0 && <p role="status">Wait for the transaction to finish before logging out.</p>}
+          {confirmLogout && <p role="alert">Logging out discards unsaved entry. An unconfirmed transaction may already appear in History.</p>}
           <Button
             variant="secondary"
             width="fill"
+            disabled={writes > 0}
             onClick={async () => {
+              if (loggingOut.current || inFlightWrites.count() > 0) return;
+              if (!confirmLogout && document.querySelector('[data-focused-transaction] [data-transaction-dirty="true"]')) {
+                setConfirmLogout(true);
+                return;
+              }
+              loggingOut.current = true;
               setOpen(false);
-              await logout();
-              navigate('/login');
+              setConfirmLogout(false);
+              try {
+                await logout();
+                navigate('/login');
+              } finally {
+                loggingOut.current = false;
+              }
             }}
           >
-            Log out
+            {confirmLogout ? 'Confirm logout' : 'Log out'}
           </Button>
         </div>
 

@@ -67,6 +67,7 @@ function Execution({ executionId }: { executionId: string }) {
         )
       : undefined;
   const mutation = useMutation({
+    onMutate: () => client.getQueryCache().find({ queryKey: ['quality-execution', executionId], exact: true }),
     mutationFn: async ({
       payload,
       finalize,
@@ -81,12 +82,14 @@ function Execution({ executionId }: { executionId: string }) {
           data: payload,
         })
       ).data.data,
-    onSuccess: (data) => {
+    onSuccess: (data, _variables, originalQuery) => {
+      if (!originalQuery || originalQuery !== client.getQueryCache().find({ queryKey: ['quality-execution', executionId], exact: true })) return;
       client.setQueryData(['quality-execution', executionId], data);
       setMessage('');
       setValidationErrors([]);
     },
-    onError: async (error) => {
+    onError: async (error, _variables, originalQuery) => {
+      if (!originalQuery || originalQuery !== client.getQueryCache().find({ queryKey: ['quality-execution', executionId], exact: true })) return;
       const api = isAxiosError<ApiErrorResponse>(error) ? error.response?.data?.error : undefined;
       const details = api?.details as { validationErrors?: QualityExecutionValidationError[] };
       setValidationErrors(Array.isArray(details?.validationErrors) ? details.validationErrors : []);
@@ -219,7 +222,7 @@ function Execution({ executionId }: { executionId: string }) {
           </p>
           {query.data.ppSample.sessionId && query.data.ppSample.formId ? (
             <Link
-              className="text-primary underline"
+              className="text-[var(--erp-text-link)] underline"
               to={`/qa/${query.data.jobOrderId}?${new URLSearchParams({ sessionId: query.data.ppSample.sessionId, formId: query.data.ppSample.formId })}`}
             >
               Open PP Sample checklist
@@ -229,6 +232,12 @@ function Execution({ executionId }: { executionId: string }) {
           )}
         </section>
       ) : (
+        <>
+        {canMutate && !jobOrder.isSuccess && (
+          <p role="status">Verifying Job Order status before enabling edits.{' '}
+            {jobOrder.isError && <button onClick={() => void jobOrder.refetch()}>Retry</button>}
+          </p>
+        )}
         <QualityExecutionForm
           key={query.data.id}
           leadingVisual={
@@ -242,7 +251,7 @@ function Execution({ executionId }: { executionId: string }) {
           }
           onViewAttachment={(id, name) => setAttachment({ id, name })}
           mobile
-          canMutate={canMutate && jobOrder.data?.status !== 'CANCELLED'}
+          canMutate={canMutate && jobOrder.isSuccess && jobOrder.data.id === query.data.jobOrderId && Boolean(jobOrder.data.status) && jobOrder.data.status !== 'CANCELLED'}
           stale={stale}
           onRecover={async () => {
             const refreshed = await query.refetch();
@@ -287,6 +296,7 @@ function Execution({ executionId }: { executionId: string }) {
               .then(() => undefined)
           }
         />
+        </>
       )}
       {attachment && (
         <AttachmentViewer

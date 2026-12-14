@@ -84,7 +84,7 @@ describe('Mobile App — theme applies without an explicit colorMode prop', () =
       root.render(
         <ThemeProvider theme="default" density="comfortable" colorMode="dark">
           <QueryClientProvider client={new QueryClient()}>
-            <DashboardPage user={DASHBOARD_USER} />
+            <MemoryRouter><DashboardPage user={DASHBOARD_USER} /></MemoryRouter>
           </QueryClientProvider>
         </ThemeProvider>,
       );
@@ -104,7 +104,7 @@ describe('Mobile App — theme applies without an explicit colorMode prop', () =
       root.render(
         <ThemeProvider theme="default" density="comfortable">
           <QueryClientProvider client={new QueryClient()}>
-            <DashboardPage user={DASHBOARD_USER} />
+            <MemoryRouter><DashboardPage user={DASHBOARD_USER} /></MemoryRouter>
           </QueryClientProvider>
         </ThemeProvider>,
       );

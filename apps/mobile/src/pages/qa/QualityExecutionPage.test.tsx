@@ -149,7 +149,7 @@ const view: QualityExecutionView = {
 
 describe('mobile Quality execution workflow', () => {
   it('renders the draft and uploads execution-scoped evidence', async () => {
-    vi.spyOn(apiClient, 'get').mockResolvedValue({ data: { data: view } });
+    vi.spyOn(apiClient, 'get').mockImplementation(async url => ({ data: { data: url === '/job-orders/j1' ? { id: 'j1', status: 'IN_PRODUCTION' } : view } }));
     const post = vi.spyOn(apiClient, 'post').mockResolvedValue({ data: { data: {} } });
     await act(async () => {
       root.render(
@@ -175,10 +175,16 @@ describe('mobile Quality execution workflow', () => {
     );
     expect(container.textContent).toContain('final-evidence.jpg');
     expect(container.textContent).toContain('Remaining to resolve 40 · Available for a new batch 15');
-    expect(container.querySelector('[data-quality-field-grid="true"]')?.className).toContain(
-      'grid-cols-1',
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-quality-field-grid="true"]')?.className).toContain(
+        'grid-cols-1',
+      ),
     );
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
+    const input = await vi.waitFor(() => {
+      const field = container.querySelector<HTMLInputElement>('input[type="file"]');
+      expect(field).not.toBeNull();
+      return field!;
+    });
     const file = new File(['image'], 'inspection.png', { type: 'image/png' });
     await act(async () => {
       Object.defineProperty(input, 'files', { value: [file] });
@@ -291,7 +297,7 @@ describe('mobile Quality execution history navigation (ISS-050/048)', () => {
     };
     vi.spyOn(apiClient, 'get').mockImplementation(async (url) => {
       const path = String(url);
-      if (path === '/job-orders/j1') return { data: { data: { id: 'j1' } } };
+      if (path === '/job-orders/j1') return { data: { data: { id: 'j1', status: 'IN_PRODUCTION' } } };
       if (path === '/quality-executions/final-batches/batch-1') {
         const error = new Error('Request failed with status code 500') as Error & {
           isAxiosError?: boolean;
@@ -350,7 +356,7 @@ async function openExecution(data: QualityExecutionView) {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   cache.setQueryData(['quality-execution', data.id], data);
   vi.spyOn(apiClient, 'get').mockImplementation(async (url) => ({
-    data: { data: url === '/job-orders/j1' ? { id: 'j1' } : data },
+    data: { data: url === '/job-orders/j1' ? { id: 'j1', status: 'IN_PRODUCTION' } : data },
   }));
   await act(async () =>
     root.render(
@@ -388,6 +394,17 @@ it('omits generic draft mutations for a Merchandiser', async () => {
   expect(container.textContent).not.toContain('Save draft');
   expect(container.querySelector('input[type=file]')).toBeNull();
 });
+it('keeps a draft read only when the parent Job Order cannot be verified', async () => {
+  const cache = await openExecution(view);
+  vi.mocked(apiClient.get).mockImplementation(async url => {
+    if (url === '/job-orders/j1') throw new Error('Parent unavailable');
+    return { data: { data: view } };
+  });
+  await act(async () => { await cache.refetchQueries({ queryKey: ['job-order', 'j1'] }); });
+  await vi.waitFor(() => expect(container.textContent).toContain('Verifying Job Order status'));
+  expect(container.textContent).not.toContain('Save draft');
+  expect(container.querySelector('input[type=file]')).toBeNull();
+});
 it('retains configured responses during stale refresh and requires explicit recovery', async () => {
   const current = {
     ...view,
@@ -409,6 +426,7 @@ it('retains configured responses during stale refresh and requires explicit reco
     ],
   };
   await openExecution(current);
+  await vi.waitFor(() => expect(container.textContent).toContain('Save draft'));
   expect(container.querySelector('details summary')?.textContent).toContain('Meeting');
   expect(container.textContent).toContain('0 of 1 required');
   const input = container.querySelector<HTMLTextAreaElement>('textarea')!;
@@ -487,13 +505,17 @@ it('opens authorized evidence from a read-only execution', async () => {
 
 it('leaves a cancelled batch without prompting about its persisted cancellation reason', async () => {
   const data:QualityExecutionView={...view,version:1,finalBatch:{id:'unused',batchNumber:2,physicalQuantity:25,disposition:'DRAFT',allocations:[],attempts:[],release:null}};
-  vi.spyOn(apiClient,'get').mockImplementation(async url=>({data:{data:url==='/job-orders/j1'?{id:'j1'}:data}}));
+  vi.spyOn(apiClient,'get').mockImplementation(async url=>({data:{data:url==='/job-orders/j1'?{id:'j1',status:'IN_PRODUCTION'}:data}}));
   vi.spyOn(apiClient,'post').mockResolvedValue({data:{data:{...data.finalBatch,disposition:'CANCELLED'}}});
   const router=createMemoryRouter([{path:'/quality-executions/:executionId',element:<FocusedTransactionLayout><QualityExecutionPage/></FocusedTransactionLayout>},{path:'/job-orders/:id',element:<p>Returned to Job Order</p>}],{initialEntries:['/quality-executions/e1']});
   const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
   cache.setQueryData(['quality-execution','e1'],data);
   await act(async()=>root.render(<QueryClientProvider client={cache}><RouterProvider router={router}/></QueryClientProvider>));
-  const label=[...container.querySelectorAll('label')].find(l=>l.textContent==='Cancellation reason')!;
+  const label = await vi.waitFor(() => {
+    const fieldLabel = [...container.querySelectorAll('label')].find(l => l.textContent === 'Cancellation reason');
+    expect(fieldLabel).toBeDefined();
+    return fieldLabel!;
+  });
   const field=document.getElementById(label.htmlFor) as HTMLInputElement;
   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(field,'No longer needed');field.dispatchEvent(new Event('input',{bubbles:true}));});
   const cancel=[...container.querySelectorAll('button')].find(b=>b.textContent==='Cancel unused batch')!;

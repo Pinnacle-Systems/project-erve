@@ -124,7 +124,7 @@ export function QualityActivityPage() {
   const dirty = !!sizeId || !!quantity || Object.values(allocations).some(Boolean);
   return (
     <main className="space-y-4 bg-background p-4" data-transaction-dirty={dirty ? 'true' : 'false'}>
-      <Link className="inline-flex min-h-11 items-center text-primary" to="/qa">
+      <Link className="inline-flex min-h-11 items-center text-[var(--erp-text-link)]" to="/qa">
         ← Quality work
       </Link>
       <section className="space-y-2 rounded-xl border border-border bg-surface p-4">
@@ -155,12 +155,12 @@ export function QualityActivityPage() {
       {query.isError && (
         <p role="alert">Refresh failed. Your selected activity and input are retained.</p>
       )}
-      {shownExecution && <Link className="flex min-h-12 items-center rounded-lg border border-border bg-surface px-4 text-primary" to={qualityExecutionPath(jobOrderId,activity,shownExecution.id)}>{job.status==='CANCELLED'?'Review locked inspection history':shownExecution.status==='DRAFT'?'Resume saved draft':activity.status==='FAILED'?'Review failed attempt':'Review finalized execution'}</Link>}
-      {activity.historyEntryExecutionId && <Link className="flex min-h-11 items-center text-sm text-primary" to={qualityExecutionPath(jobOrderId,activity,activity.historyEntryExecutionId)}>Review batch and cancellation history</Link>}
+      {shownExecution && <Link className="flex min-h-12 items-center rounded-lg border border-border bg-surface px-4 text-[var(--erp-text-link)]" to={qualityExecutionPath(jobOrderId,activity,shownExecution.id)}>{job.status==='CANCELLED'?'Review locked inspection history':shownExecution.status==='DRAFT'?'Resume saved draft':activity.status==='FAILED'?'Review failed attempt':'Review finalized execution'}</Link>}
+      {activity.historyEntryExecutionId && <Link className="flex min-h-11 items-center text-sm text-[var(--erp-text-link)]" to={qualityExecutionPath(jobOrderId,activity,activity.historyEntryExecutionId)}>Review batch and cancellation history</Link>}
       {canStart ? (
         <section className="space-y-3 rounded-xl border border-border bg-surface p-4">
           <h2 className="font-semibold">
-            {activity.execution ? 'Start permitted subsequent inspection' : 'Start inspection'}
+            {activity.qualityForm.code === 'PPM' ? 'Pre-production meeting' : activity.execution ? 'Start permitted subsequent inspection' : 'Start inspection'}
           </h2>
           {sample && (
             <>
@@ -211,7 +211,7 @@ export function QualityActivityPage() {
             disabled={start.isPending || start.isError}
             onClick={submit}
           >
-            {start.isPending ? 'Starting…' : 'Start inspection'}
+            {start.isPending ? 'Starting…' : activity.qualityForm.code === 'PPM' ? 'Start PPM' : 'Start inspection'}
           </button>
         </section>
       ) : (
@@ -252,7 +252,7 @@ export function QualityActivityPage() {
             {activity.executionHistory.map((execution) => (
               <Link
                 key={execution.id}
-                className="flex min-h-11 items-center text-sm text-primary"
+                className="flex min-h-11 items-center text-sm text-[var(--erp-text-link)]"
                 to={qualityExecutionPath(jobOrderId, activity, execution.id)}
               >
                 Batch {execution.batchNumber} ? Attempt {execution.attemptNumber} · {execution.status} {execution.outcome ?? ''}

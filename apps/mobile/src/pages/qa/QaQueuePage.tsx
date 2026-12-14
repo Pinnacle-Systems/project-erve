@@ -189,17 +189,17 @@ export function QaQueuePage({ readOnly = false }: { readOnly?: boolean }) {
                   <span className="text-sm">{item.primaryStyle.style.styleNumber}</span>
                 </div>
               ) : <p className="mb-2 text-sm text-muted-foreground">Style identity unavailable</p>}
-              <div className="flex justify-between gap-3">
+              <div className="flex flex-wrap justify-between gap-2">
                 <div>
                   <p className="font-semibold">{item.jobOrderNumber}</p>
                   <p className="text-sm text-muted-foreground">{item.activity.name}</p>
                 </div>
-                <span className="text-xs">
+                <span className="max-w-full text-xs [overflow-wrap:normal]">
                   {conflict ? 'Reconciliation conflict' : item.activity.status.replaceAll('_', ' ')}
                 </span>
               </div>
               <p className="mt-2 text-sm">{item.factory.name}</p>
-              <p className="mt-2 text-sm font-medium text-primary">
+              <p className="mt-2 text-sm font-medium text-[var(--erp-text-link)]">
                 {readOnly
                   ? 'Review quality status'
                   : qualityDraft(item.activity)

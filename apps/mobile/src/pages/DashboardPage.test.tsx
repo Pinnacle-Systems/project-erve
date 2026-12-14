@@ -71,7 +71,7 @@ describe('compact authorized home', () => {
     expect(links.map((l) => l.href)).toContain('/qa');
   });
   it('shows explicit scope and no inactive links for deferred roles', async () => {
-    for (const role of ['ACCOUNTANT', 'SENIOR_MANAGEMENT', 'DISTRIBUTOR'] as const) {
+    for (const role of ['ACCOUNTANT', 'SENIOR_MANAGEMENT'] as const) {
       const { links, text } = await render([role]);
       expect(links).toEqual([]);
       expect(text).toContain('web application');

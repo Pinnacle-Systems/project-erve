@@ -10,6 +10,14 @@ export interface MobileAction {
 
 export function homeActions(roles: readonly Role[]): MobileAction[] {
   const actions: MobileAction[] = [];
+  if (roles.includes('DISTRIBUTOR') && roles.every(role => role === 'DISTRIBUTOR')) {
+    actions.push(
+      { id: 'sales', title: 'Report Sales', detail: 'Record actual sales', to: '/distributor/sales', icon: 'quantity' },
+      { id: 'returns', title: 'Request Return', detail: 'Submit a return request', to: '/distributor/returns', icon: 'retry' },
+      { id: 'inventory', title: 'Store Inventory', detail: 'Browse stock by Style', to: '/distributor/inventory', icon: 'production' },
+      { id: 'history', title: 'Transaction History', detail: 'Sales and return status', to: '/distributor/history', icon: 'jobs' },
+    );
+  }
   if (roles.includes('FACTORY_USER')) {
     actions.push(
       {
@@ -108,6 +116,8 @@ export function homeActions(roles: readonly Role[]): MobileAction[] {
 }
 
 export function secondaryNavigation(roles: readonly Role[]): { to: string; title: string } | null {
+  if (roles.includes('DISTRIBUTOR') && roles.every(role => role === 'DISTRIBUTOR'))
+    return { to: '/distributor/history', title: 'History' };
   if (roles.includes('ADMIN')) return { to: '/work', title: 'Operations' };
   if (roles.includes('FACTORY_USER') || roles.includes('QA_USER'))
     return { to: '/work', title: 'My Work' };
@@ -116,7 +126,11 @@ export function secondaryNavigation(roles: readonly Role[]): { to: string; title
 }
 
 export function screenContext(path: string, roles: readonly Role[] = []) {
+  if (path === '/distributor/sales' || path === '/distributor/returns') {
+    return { focused: true, title: path.endsWith('/sales') ? 'Report Sales' : 'Request Return', back: '/dashboard' };
+  }
   const details = [
+    ['/distributor/history/', 'Transaction details', '/distributor/history'],
     ['/quality-work/', 'Quality activity', '/qa'],
     ['/factory-tasks/', 'Production task', '/factory-tasks'],
     ['/job-orders/', 'Job Order', '/job-orders'],
@@ -137,6 +151,8 @@ export function screenContext(path: string, roles: readonly Role[] = []) {
     };
   const titles: Record<string, string> = {
     '/dashboard': 'Home',
+    '/distributor/history': 'History',
+    '/distributor/inventory': 'Store Inventory',
     '/work': 'My Work',
     '/factory-tasks': 'Assigned jobs',
     '/job-orders': 'Job Orders',

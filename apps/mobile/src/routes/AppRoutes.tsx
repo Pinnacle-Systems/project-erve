@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ROLES } from '@erve/types';
 import { DashboardPage } from '../pages/DashboardPage.js';
 import { AuthenticatedShell } from '../shell/AuthenticatedShell.js';
@@ -11,12 +11,28 @@ import { QaInspectionPage } from '../pages/qa/QaInspectionPage.js';
 import { QaQueuePage } from '../pages/qa/QaQueuePage.js';
 import { useAuth } from '../auth/AuthContext.js';
 import { OperationalJobOrderListPage } from '../pages/job-orders/OperationalJobOrderListPage.js';
-import { QA_EXECUTION_VIEW_ROLES, QA_OPERATION_ROLES } from '@erve/shared';
+import { canSubmitRetailStoreFifoAction, QA_EXECUTION_VIEW_ROLES, QA_OPERATION_ROLES } from '@erve/shared';
 import { MobileContractRoute } from '../components/mobile/MobileContractRoute.js';
 import { QualityActivityPage } from '../pages/qa/QualityActivityPage.js';
 import { QualityExecutionPage } from '../pages/qa/QualityExecutionPage.js';
+import { StoreInventory } from '../pages/distributor/inventory.js';
+import { TransactionDetail, TransactionHistory } from '../pages/distributor/history.js';
 
 const QA_ROUTE_ROLES = [...QA_OPERATION_ROLES, 'MERCHANDISER'] as const;
+
+function DistributorRoute({ page }: { page: 'inventory' | 'sales' | 'returns' | 'history' | 'detail' }) {
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  if (!user) return null;
+  const key = user.id + ':' + pathname;
+  const canEnter = canSubmitRetailStoreFifoAction(user);
+  return <RoleRoute allowed={['DISTRIBUTOR']}>
+    {!canEnter ? <Navigate to="/dashboard" replace /> :
+      page === 'history' ? <TransactionHistory key={key} account={user.id} /> :
+      page === 'detail' ? <TransactionDetail key={key} account={user.id} /> :
+      <StoreInventory key={key} account={user.id} canEnter={canEnter} action={page === 'sales' ? 'SALE' : page === 'returns' ? 'RETURN' : undefined} />}
+  </RoleRoute>;
+}
 
 function QualityQueueRoute() {
   const { user } = useAuth();
@@ -45,6 +61,11 @@ export function AppRoutes() {
       >
         <Route path="/dashboard" element={<DashboardRoute />} />
         <Route path="/work" element={<DashboardRoute workspace />} />
+        <Route path="/distributor/inventory" element={<DistributorRoute page="inventory" />} />
+        <Route path="/distributor/sales" element={<DistributorRoute page="sales" />} />
+        <Route path="/distributor/returns" element={<DistributorRoute page="returns" />} />
+        <Route path="/distributor/history" element={<DistributorRoute page="history" />} />
+        <Route path="/distributor/history/:kind/:id" element={<DistributorRoute page="detail" />} />
         <Route
           path="/factory-tasks"
           element={

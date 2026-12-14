@@ -22,7 +22,7 @@ export function DashboardPage({
         <>
           <div className="mobile-attention">
             <span aria-hidden="true" className="mobile-attention-dot" />
-            <p>Choose your next task</p>
+            <p className="text-muted-foreground">Choose your next task</p>
           </div>
           <section aria-label="Available work" className="mobile-home-tiles">
             {actions.map((action) => (

@@ -20,7 +20,7 @@ export function AuthenticatedShell() {
           <Link
             to={screen.back}
             className="mobile-icon-button"
-            aria-label={`Back to ${screen.focused ? (screen.back === '/qa' ? 'QA Work' : screen.back === '/factory-tasks' ? 'assigned jobs' : 'Job Orders') : 'Home'}`}
+            aria-label={`Back to ${screen.back === '/dashboard' ? 'Home' : screen.back === '/distributor/history' ? 'History' : screen.back === '/qa' ? 'QA Work' : screen.back === '/factory-tasks' ? 'assigned jobs' : 'Job Orders'}`}
           >
             <MobileIcon name="back" />
           </Link>
@@ -35,7 +35,7 @@ export function AuthenticatedShell() {
       <BiometricEnrollmentOffer />
       <div
         className="mobile-content min-h-0 flex-1 overflow-y-auto overscroll-y-contain"
-        key={pathname}
+        key={user?.id + ':' + pathname}
       >
         <Outlet />
       </div>
@@ -49,7 +49,7 @@ export function AuthenticatedShell() {
             <NavLink
               to={secondary.to}
               className={({ isActive }) =>
-                isActive || (pathname !== '/dashboard' && pathname !== '/work') ? 'active' : ''
+                isActive || (secondary.to !== '/distributor/history' && pathname !== '/dashboard' && pathname !== '/work') ? 'active' : ''
               }
             >
               <MobileIcon name="jobs" />

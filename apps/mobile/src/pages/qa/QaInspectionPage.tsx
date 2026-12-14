@@ -208,7 +208,7 @@ function Inspection({
   const writing = useRef(false);
   const [pendingWrite, setPendingWrite] = useState(false);
   const [failedRequest, setFailedRequest] = useState<SubmitMutationVariables | null>(null);
-  const [upload, setUpload] = useState<{ file: File; failed: boolean } | null>(null);
+  const [upload, setUpload] = useState<{ file: File; sessionId: string; formId: string; failed: boolean } | null>(null);
   const run = async (operation: () => Promise<void>) => {
     if (writing.current) return;
     writing.current = true;
@@ -286,6 +286,7 @@ function Inspection({
     setFailedRequest(null);
   };
   const mutate = useMutation({
+    onMutate: () => queryClient.getQueryCache().find({ queryKey: ['qa-detail', id], exact: true }),
     mutationFn: async ({ url, method, body, key }: SubmitMutationVariables) => {
       const headers = { 'Idempotency-Key': key };
       const response = url.endsWith('/inspections')
@@ -298,11 +299,13 @@ function Inspection({
           });
       return response.data.data;
     },
-    onSuccess: (data, variables) => {
+    onSuccess: (data, variables, originalQuery) => {
+      if (!originalQuery || originalQuery !== queryClient.getQueryCache().find({ queryKey: ['qa-detail', id], exact: true })) return;
       setPendingFinalize(null);
       updateDetail(data, variables.url.split('/forms/')[1]?.split('/')[0]);
     },
-    onError: (error, request) => {
+    onError: (error, request, originalQuery) => {
+      if (!originalQuery || originalQuery !== queryClient.getQueryCache().find({ queryKey: ['qa-detail', id], exact: true })) return;
       setPendingFinalize(null);
       const api = isAxiosError<ApiErrorResponse>(error) ? error.response?.data?.error : undefined;
       if (api?.code === 'STALE_VERSION' || api?.code === 'CONFLICT') {
@@ -404,19 +407,22 @@ function Inspection({
   };
   const dirty = canOperate && detail.sessions.some((session) => session.forms.some(hasEdits));
   const blocked = pendingWrite || Boolean(upload || failedRequest);
-  const uploadEvidence = (file: File) =>
+  const evidenceTarget = { sessionId: displayedSession?.id ?? '', formId: selected?.id ?? '' };
+  const uploadEvidence = (file: File, target = evidenceTarget) =>
     void run(async () => {
-      if (!selected || !displayedSession || !canOperate || stale) return;
-      setUpload({ file, failed: false });
+      if (!selected || !displayedSession || !canOperate || stale ||
+        target.sessionId !== displayedSession.id || target.formId !== selected.id ||
+        displayedSession.id !== editableSession?.id || selected.status === 'FINALIZED') return;
+      setUpload({ file, ...target, failed: false });
       const body = new FormData();
       body.append('image', file);
-      body.append('inspectionLineId', selected.id);
+      body.append('inspectionLineId', target.formId);
       try {
-        await apiClient.post(`/qa/inspections/${displayedSession.id}/evidence`, body);
+        await apiClient.post(`/qa/inspections/${target.sessionId}/evidence`, body);
         setUpload(null);
         await query.refetch();
       } catch {
-        setUpload({ file, failed: true });
+        setUpload({ file, ...target, failed: true });
       }
     });
   const line =
@@ -843,8 +849,9 @@ function Inspection({
                   {upload.failed && (
                     <>
                       <Button
-                        onClick={() => uploadEvidence(upload.file)}
-                        disabled={pendingWrite || stale}
+                        onClick={() => uploadEvidence(upload.file, upload)}
+                        disabled={pendingWrite || stale || readonly ||
+                          upload.sessionId !== evidenceTarget.sessionId || upload.formId !== evidenceTarget.formId}
                       >
                         Retry evidence
                       </Button>

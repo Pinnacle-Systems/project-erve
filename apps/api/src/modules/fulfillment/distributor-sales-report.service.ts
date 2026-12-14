@@ -30,6 +30,7 @@ import {
 } from './sale-or-return-position-query.service.js';
 import type { SaleOrReturnPositionRow as SaleOrReturnPositionView } from '@erve/types';
 import { staffRefForReader } from './staff-identity.js';
+import { transactionDestinationSelect, transactionStore } from './transaction-store.js';
 
 /** The query row plus its presentation identity (real Style/Size ids, Size order, primary image). */
 export type SaleOrReturnPositionRow = SaleOrReturnPositionView;
@@ -152,6 +153,7 @@ function reportInclude(canReadImages: boolean) {
         saleOrderLine: {
           select: {
             saleOrder: { select: { id: true, saleOrderNumber: true } },
+            destination: { select: transactionDestinationSelect },
             style: {
               select: { id: true, styleNumber: true, styleName: true, images: stylePrimaryImageIncludeFor(canReadImages) },
             },
@@ -185,6 +187,7 @@ function toReportView(record: DistributorSalesReportRecord, canReadImages: boole
         saleOrderLineId: line.saleOrderLineId,
         saleOrderId: saleOrder.id,
         saleOrderNumber: saleOrder.saleOrderNumber,
+        store: transactionStore(line.saleOrderLine.destination),
         styleId: style.id,
         styleNumber: style.styleNumber,
         styleName: style.styleName,
