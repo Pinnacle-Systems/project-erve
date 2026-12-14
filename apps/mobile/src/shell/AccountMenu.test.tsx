@@ -188,6 +188,29 @@ describe('AccountMenu', () => {
     expect(logoutCalls).toBe(0);
   });
 
+  it('preserves the signed-in account until logout from an unsaved transaction is confirmed', async () => {
+    await renderAccountMenu();
+    const focused = document.createElement('section');
+    focused.dataset.focusedTransaction = '';
+    const draft = document.createElement('section');
+    draft.dataset.transactionDirty = 'true';
+    focused.append(draft);
+    container.append(focused);
+    openSheet();
+
+    const button = (label: string) =>
+      [...document.body.querySelectorAll('button')].find((node) => node.textContent === label);
+    await act(async () => { button('Log out')?.click(); });
+    expect(logoutCalls).toBe(0);
+    expect(button('Confirm logout')).toBeDefined();
+
+    await act(async () => {
+      button('Confirm logout')?.click();
+      await flushMicrotasks();
+    });
+    expect(logoutCalls).toBe(1);
+  });
+
   it('renders "Powered by" Pinnacle branding as the last section, after Log out', async () => {
     await renderAccountMenu();
     openSheet();
