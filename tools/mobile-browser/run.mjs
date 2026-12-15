@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CdpDriver } from '../pr8/cdp-driver.mjs';
 import { assertExternalArtifactRoot, repositoryRoots } from '../pr8/artifact-safety.mjs';
+import { waitForChrome } from './chrome-startup.mjs';
 import { startFixtureServer } from './server.mjs';
 import * as scenarios from './scenarios.mjs';
 
@@ -16,23 +17,11 @@ const output =
 await assertExternalArtifactRoot(output, repositoryRoots(root));
 await mkdir(output, { recursive: true });
 
-async function chromeEndpoint(profile, child) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (child.exitCode !== null) throw new Error('Chrome exited before exposing CDP');
-    const port = (
-      await readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')
-    ).split(/\r?\n/)[0];
-    if (/^\d+$/.test(port)) return 'http://127.0.0.1:' + port;
-    await delay(100);
-  }
-  throw new Error('Chrome did not expose CDP');
-}
-
 async function run(role, scenario) {
   const evidence = join(output, role);
   await mkdir(evidence, { recursive: true });
   const profile = await mkdtemp(join(tmpdir(), 'erve-mobile-chrome-'));
-  let fixture, chrome, d;
+  let fixture, chrome, d, chromeStartup;
   const blocked = [];
   const errors = [];
   const requestHandlers = new Set();
@@ -50,18 +39,15 @@ async function run(role, scenario) {
         '--disable-component-update',
         '--no-proxy-server',
         '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+        '--remote-debugging-address=127.0.0.1',
         '--remote-debugging-port=0',
         '--user-data-dir=' + profile,
         'about:blank',
       ],
-      { stdio: 'ignore', windowsHide: true },
+      { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true },
     );
-    const endpoint = await Promise.race([
-      chromeEndpoint(profile, chrome),
-      once(chrome, 'error').then(() => {
-        throw new Error('Unable to launch Chrome');
-      }),
-    ]);
+    const { endpoint, ...startup } = await waitForChrome(chrome, profile);
+    chromeStartup = startup;
     d = await CdpDriver.connect({
       endpoint,
       appUrl: fixture.origin,
@@ -134,7 +120,7 @@ async function run(role, scenario) {
       await d.captureEvidence({ caseId: role, step: 'failure', status: 'FAIL' }).catch(() => {});
   } finally {
     if (d) await d.close().catch(() => errors.push('Could not save or close the CDP session'));
-    if (chrome && chrome.exitCode === null && chrome.pid) {
+    if (chrome && chrome.exitCode === null && chrome.signalCode === null && chrome.pid) {
       const exited = once(chrome, 'exit');
       chrome.kill();
       await Promise.race([exited, delay(3000, undefined, { ref: false })]);
@@ -146,6 +132,7 @@ async function run(role, scenario) {
     const result = {
       role,
       passed: !errors.length,
+      chromeStartup,
       blocked,
       unexpected: fixture?.unexpected,
       requests: fixture?.requestLog,
